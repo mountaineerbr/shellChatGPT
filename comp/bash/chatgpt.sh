@@ -1,5 +1,5 @@
 # chatgpt.sh(1) completion                                 -*- shell-script -*-
-# v0.137
+# v0.138
 
 # System Wide: /usr/share/bash-completion/completions/         #pkg manager
 #              /usr/local/share/bash-completion/completions/   #manually
@@ -98,7 +98,7 @@ _chatgptsh()
         -w --transcribe --stt -ww -www
         -W --translate -WW -WWW
         --api-key
-        --cache-disable
+        --cache-disable cache-enable 
         -f --no-conf
         -F -FF
         --fold --wrap --no-fold --no-wrap

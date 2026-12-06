@@ -1,6 +1,6 @@
 #compdef chatgpt.sh
 # Zsh Completion Script for ``chatgpt.sh''
-# v0.137
+# v0.138
 
 # System Wide:  /usr/share/zsh/site-functions/
 #               /usr/local/share/zsh/site-functions/
@@ -138,7 +138,8 @@ _chatgpt.sh()
     {-cd,--text-chat}'[Pure text chat completions]' \
     {-c,--chat}'[Native chat completions]' \
     {-C,--continue,--resume}'[Continue from last session]' \
-    '--cache-disable[Disable Anthropic 5-min cache]' \
+    '--cache-disable[Disable Anthropic cache]' \
+    '--cache-enable[Enable Anthropic upstream cache]' \
     {-d,-dd,--text}'[Text completions]' \
     {--effort,--budget}'[Reasoning effort]:effort:(none minimal low medium high xhigh max)' \
     --think'[Thinking budget]:effort:(TOKEN_NUM 16000)' \

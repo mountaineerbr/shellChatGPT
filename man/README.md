@@ -1,8 +1,8 @@
 ---
 author:
 - mountaineerbr
-date: November 2026
-title: CHATGPT.SH(1) v0.137.2 \| General Commands Manual
+date: December 2026
+title: CHATGPT.SH(1) v0.138 \| General Commands Manual
 ---
 
 # NAME
@@ -141,11 +141,12 @@ Unset response streaming.
     It heeds `options -bcdm`.
 
 **-w**, **--transcribe** \[*AUD*\] \[*LANG*\] \[*PROMPT*\]  
-    Transcribe audio file speech into text. LANG is optional.
-    A prompt that matches the speech language is optional.
+    Transcribe speech in the language of the recording. The optional
+    two-letter _LANG_ identifies the input language.
     Speech will be transcribed or translated to the target LANG.
 
-    Set twice to phrase or thrice for word-level timestamps (-www).
+    Set twice to phrase or thrice for word-level timestamps (-www),
+    when supported by the model.
 
     With `options -vv`, stop voice recorder on silence auto detection.
 
@@ -216,8 +217,7 @@ Frequency penalty (cmpls/chat, -2.0 - 2.0).
 **--effort** \[*xhigh*\|*high*\|*medium*\|*low*\|*minimal*\|*none*\]
 (OpenAI)
 
-**--think** \[*max*\|*high*\|*medium*\|*low*\] (Anthropic
-claude-{sonnet,opus}-4-6+)
+**--think** \[*max*\|*high*\|*medium*\|*low*\] (Anthropic / Google)
 
 **--think** \[*token_num*\] (Anthropic / Google)  
 Amount of effort in reasoning models. These flags can be used
@@ -247,7 +247,7 @@ Model multimodal model type.
     Set _MODEL_ name as "_._" to pick from the list.
 
 **-n**, **--results** \[*NUM*\]  
-Number of results. Def=*1*.
+Number of results. Def=*unset*.
 
 **-p**, **--top-p** \[*VAL*\]  
 Top_p value, nucleus sampling (cmpls/chat, 0.0 - 1.0).
@@ -262,7 +262,7 @@ Restart sequence string (cmpls).
 Start sequence string (cmpls).
 
 **-s**, **--stop** \[*SEQ*\]  
-Stop sequences, up to 4. Def="*\<\|endoftext\|\>*".
+Stop sequences, up to 4. Def="*unset*". <!-- \<|endoftext|> -->
 
 **-S**, **--instruction** \[*INSTRUCTION*\|*FILE*\]  
 Set an instruction text prompt. It may be a text file.
@@ -300,8 +300,9 @@ TTS voice name. OpenAI or GroqAI voice names. Def=*echo*, *daniel*.
     These are aliases to **-HH** and **-HHH**, respectively.
 
 **--tmp**  
-Temporary cache location. Defaults to subdirectory in `$CACHEDIR`,
-`$TMPDIR`, or `/tmp`.
+Use a temporary directory for cache and output files. Set twice to use
+`$TMPDIR` (or `/tmp`) rather than the script cache as its base. The
+directory is not removed on exit.
 
 ## Configuration File
 
@@ -329,7 +330,7 @@ DeepSeek integration (cmpls/chat).
 &#10;: (Retired) GitHub Models integration (chat).
  -->
 
-**--google**, **-goo**  
+**--google**, **--goo**  
 Google Gemini integration (cmpls/chat).
 
 **--groq**  
@@ -359,10 +360,11 @@ xAI Grok integration (cmpls/chat).
 The API key to use (OpenAI only).
 
 **--cache-enable**  
-Enable the upstream 5-min cache option for Anthropic API.
+Enable Anthropic prompt caching (TTL 5m, or
+**\$ANTHROPICAI_CACHE_CONTROL_TTL**).
 
 **--cache-disable**  
-Disable the 5-min ephemeral cache for Anthropic API (default).
+Disable upstream prompt caching for Anthropic API (default).
 
 **--fold** (*defaults*), **--no-fold**  
 Set or unset response folding (wrap at white spaces).
@@ -419,7 +421,10 @@ Tiktoken for token count (cmpls/chat, python).
 Unset tiktoken use (cmpls/chat, python).
 
 **-Z**, **-ZZ**, **-ZZZ**, **--last**  
-Print JSON data of the last responses.
+    Dump the last JSON response from the API.
+
+    Prefer this instance's response (-Z), the shared response (-ZZ),
+    or the raw stream (-ZZZ). Outside chat, -Z and -ZZ normally coincide.
 
 # CHAT COMPLETION MODE
 
@@ -556,8 +561,9 @@ as “*.*” to pick from the model list.
 List models with `option -l` or run `/models` in chat mode.
 
 Set *maximum response tokens* with `option` “`-`*NUM*” or “`-M` *NUM*”.
-This defaults to *4096* tokens and *25000* for reasoning models, or
-disabled when running on chat completions and responses endpoints.
+The response limit starts at *4096* and is adjusted to model capacity.
+Reasoning settings may raise it. In chat and Responses modes the limit
+may be omitted; Anthropic still requires it.
 
 If a second *NUM* is given to this option, *maximum model capacity* will
 also be set. The option syntax takes the form of “`-`*NUM/NUM*”, and
@@ -605,9 +611,9 @@ input** (Whisper) support. Additionally, set `option -z` to enable
 
 # TEXT-TO-SPEECH (TTS)
 
-`Option -z` synthesises voice from text (TTS models). Set a *voice* as
-the first positional parameter (“*alloy*”, “*echo*”, “*fable*”,
-“*onyx*”, “*nova*”, or “*shimmer*”).
+`Option -z` synthesises speech from text. Set a *voice* as the first
+positional parameter (“*alloy*”, “*echo*”, “*fable*”, “*onyx*”,
+“*nova*”, or “*shimmer*”).
 
 Set the second positional parameter as the *voice speed* (*0.25* -
 *4.0*), and, finally the *output file name* or the *format*, such as
@@ -617,7 +623,7 @@ Set the second positional parameter as the *voice speed* (*0.25* -
 Do mind that GroqAI’s Orpheus has the specific output format “*wav*”, as
 well as different voice names such as daniel, autumn, diana, etc.
 
-Set `options -zv` to *not* play received output.
+Set `options -zv` to *not* play received output in stand-alone mode.
 
 # MULTIMODAL AUDIO MODELS
 
@@ -696,7 +702,7 @@ are also the best option for many non-chat use cases.
 
 ### 2.2 Text Completions Chat
 
-Set `options -bcd` to start chat mode of text completions. It keeps a
+Set `options -cd` to start chat mode of text completions. It keeps a
 history file, and keeps new questions in context. This works with a
 variety of models. Set `option -E` to exit on response.
 
@@ -816,7 +822,7 @@ parameters and manage sessions.
 | `!!i` | `!!info` | Monthly usage stats (OpenAI). |
 | `!j` | `!jump` | Jump to request, append start seq primer (text cmpls). |
 | `!!j` | `!!jump` | Jump to request, no response priming. |
-| `!cache` | \- | Toggle prompt caching (**Anthropic only**). |
+| `!cache` | \- | Cycle prompt cache 5m/1h/off (**Anthropic only**). |
 | `!cat` | \- | Cat prompter as one-shot, \<*CTRL-D*\> flush. *‡* |
 | `!cat` | `!cat:` \[*TXT*\|*URL*\|*PDF*\] | Cat *text*, *PDF* file, or dump *URL*. |
 | `!clot` | `!!clot` | Flood the TTY with patterns, as visual separator. |
@@ -1071,7 +1077,8 @@ comma is used instead, such as “`-S,,`*my_prompt*”, permanently edit the
 prompt template file and then load it. Use “`-S .?`” to list all
 available custom prompts.
 
-These operators also set corresponding history files automatically.
+New prompt templates use the *.pr* extension. These operations set
+corresponding history files automatically.
 
 Do backup your important custom prompts! They are usually located at
 “`~/.cache/chatgptsh/*.pr`”.
@@ -1148,8 +1155,8 @@ the positional argument following the input audio file. A prompt may
 also be set as last positional parameter to help guide the model. This
 prompt should match the audio language.
 
-If the last positional argument is “.” or “last” exactly, it will
-resubmit the last recorded audio input file from cache.
+Set `.`, `last`, or `retry` in place of the audio file to resubmit the
+cached recording.
 
 Note that if the audio language is different from the set language code,
 output will be on the language code (translation).
@@ -1217,9 +1224,10 @@ example on how to set up **Novita API integration**.
 Some service providers and models may also work with pure text
 completions, which is turned on with command-line `option -cd` instead.
 
-Prompt caching is manually enabled for Anthropic API and models,
+Explicit prompt caching is off by default for Anthropic, including
+Claude models on OpenRouter. Set `option --cache-enable`, or run
+`/cache` in chat to cycle through *5m*, *1h*, and *off*.
 <!-- This feature may be eventually enabled for Google Gemini models, -->
-see **BUGS section**.
 
 # ENVIRONMENT
 
@@ -1247,7 +1255,7 @@ Initial initial instruction message.
 Initial initial instruction or system message in chat mode.
 
 **INSTRUCTION_SPEECH**  
-TTS transcription model instruction (gpt-4o-tts models).
+Speech synthesis instruction (e.g. *gpt-4o-mini-tts*).
 
 **LC_ALL**
 
@@ -1314,18 +1322,17 @@ Audio recorder command, e.g. “*sox -d*”.
 
 ## Simple Search Dump
 
-To ground a user prompt with search results, run chat command
-“`/g [prompt]`”.
+Command `/g [prompt]` uses the provider’s web search tool when available
+(OpenAI, Anthropic, Google, or OpenRouter) in order to ground prompt and
+session to arbitrary facts. With DeepSeek, it queries the search API.
+Otherwise, the script dumps *DuckDuckGo* results.
 
-Default search provider is Google. To select a different search
-provider, run “`//g [prompt]`” and choose amongst *Google*,
-*DuckDuckGo*, or *Brave*.
+Run `//g [prompt]` to pick a search engine instead. Choices include
+*Brave*, *Bing RSS*, *Google News RSS*, *DeepSeek*, and *Mwmbl*.
+DeepSeek search requires `$DEEPSEEK_API_KEY`.
 
-Running “`//g [prompt]`” will always use the in-house solution instead
-of any service provider specific web search tool.
-
-A cli-browser is required, such as **w3m**, **elinks,** links**, or**
-lynx\*\*.
+A cli-browser such as **w3m**, **elinks**, **links**, or **lynx** can
+dump result pages as text. The fallback is **cURL**.
 
 ## OpenAI Web Search
 
@@ -1408,9 +1415,9 @@ colours can be set with *\$On_Yellow*, *\$On_Blue*, etc.
 Alternatively, raw escaped colour sequences, such as *\u001b\[0;35m*,
 and *\u001b\[1;36m* may be set.
 
-Theme colours are named variables from `Colour1` to about `Colour11`,
-and may be set with colour-named variables or raw escape sequences
-(these must not change cursor position).
+Theme colours are named variables from `Color1` to about `Color12`, and
+may be set with colour-named variables or raw escape sequences (these
+must not change cursor position).
 
 # CONFIGURATION AND CACHE FILES
 
@@ -1432,6 +1439,13 @@ the following file types:
 - **Temporary Buffers:** Various files holding temporary text and data.
   These files are safe to remove and are not intended for backup.
 
+Concurrent instances are supported. Chat sessions keep track of their
+unique working buffers, which are removed on exit, and files left behind
+by crashed instances are eventually swept away. Stand-alone functions,
+such as options `-w` and `-l`, still write to shared cache files and may
+overlap under heavy simultaneous use. For separate working files, set
+option `--tmp` or a unique `$CACHEDIR` path.
+
 **Backup Recommendation:** It is strongly recommended to back up session
 record files (tsv) and prompt files (pr), as well as the configuration
 file (“~/.chatgpt.conf”, or the path set by “\$CHATGPTRC”) to preserve
@@ -1449,7 +1463,9 @@ Press \<*CTRL-L*\> to redraw readline buffer (user input) on screen.
 During *cURL* requests, press \<*CTRL-C*\> once to interrupt the call.
 
 Press \<*CTRL-\\*\> to exit from the script (send *QUIT* signal), or
-“*Q*” in user confirmation prompts.
+“*Q*” in confirmation menus.
+
+Press “*?*” at prompt menus to list the available option keys.
 
 # NOTES
 
@@ -1492,6 +1508,7 @@ Optional packages for specific features.
 - `termux-api`/`termux-tools`/`play-audio` - Termux system
 - `poppler`/`gs`/`abiword`/`ebook-convert`/`LibreOffice` - Dump PDF or
   Doc as text
+- `xmlstarlet` - Extract text from RSS search results
 - `dialog`/`kdialog`/`zenity`/`osascript`/`termux-dialog` - File picker
 - `yt-dlp` - Dump YouTube captions
 
@@ -1520,12 +1537,15 @@ December-2025 with script version v0.123.
 
 # BUGS
 
-This programme is meant to be run as a single instance per user.
-Instances share the same cache files, so running several at once will
-truncate files that another instance is still receiving data from the
-APIs into, leaving you with corrupted or incomplete data. As
-workarounds, use the `--tmp` option or a unique directory path in
-environment variable `$CACHEDIR`.
+A history file should be used by a single chat session at a time.
+Concurrent sessions on the same TSV file read from and append to it in
+turn, interleaving entries and disrupting each other’s context. When the
+line count of the active history file changes, the programme warns and
+offers to fork the session. Edits that preserve the line count don’t
+trigger the check.
+
+When the history file is modified outside the current session, the
+programme warns and offers to fork the session.
 
 Prompt caching may render (havoc) seemingly higher token counts recorded
 in the local session history database due to cached tokens, e.g. xAI
@@ -1570,12 +1590,13 @@ data and extended data.
 Persistent cache like session history `.tsv` files and prompt `.pr`
 files could have been placed in `~/.config` alongside with the
 configuration file. On retrospective, user prompts `.pr` should always
-have been `.md` files by defaults, and the configuration file should
-also have been named `.chatgptrc` from the start.
+have been `.md` files by defaults, and, to a lesser impact, the
+configuration file could have been named `.chatgptrc` from the start.
 
 Bash truncates input on “\000” (null).
 
 Garbage in, garbage out. An idiot savant.
+<!-- perfectly clear questions may still get wrong answers.. -->
 
 The script logic resembles a bowl of spaghetti code after a cat fight.
 
@@ -1604,5 +1625,6 @@ cursor one char and press the up arrow key.
 with history, so avoid it.
 -->
 
-<!--
-# EXAMPLES -->
+<!-- review:
+  pandoc -s -f markdown -t man man/chatgpt.sh.1.md | man -l -
+    -->

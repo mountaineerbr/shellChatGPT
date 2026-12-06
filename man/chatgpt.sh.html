@@ -5,7 +5,7 @@
   <meta name="generator" content="pandoc 3.11" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
   <meta name="author" content="mountaineerbr" />
-  <title>CHATGPT.SH(1) v0.137.2 | General Commands Manual</title>
+  <title>CHATGPT.SH(1) v0.138 | General Commands Manual</title>
   <style>
     /* Default styles provided by pandoc.
     ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
@@ -176,9 +176,9 @@
 </head>
 <body>
 <header id="title-block-header">
-<h1 class="title">CHATGPT.SH(1) v0.137.2 | General Commands Manual</h1>
+<h1 class="title">CHATGPT.SH(1) v0.138 | General Commands Manual</h1>
 <p class="author">mountaineerbr</p>
-<p class="date">November 2026</p>
+<p class="date">December 2026</p>
 </header>
 <h1 id="name">NAME</h1>
 <div class="line-block">   chatgpt.sh -- Wrapper for ChatGPT / STT / TTS
@@ -351,11 +351,12 @@ It heeds `options -bcdm`.</code></pre>
 <dt><strong>-w</strong>, <strong>--transcribe</strong> [<em>AUD</em>]
 [<em>LANG</em>] [<em>PROMPT</em>]</dt>
 <dd>
-<pre><code>Transcribe audio file speech into text. LANG is optional.
-A prompt that matches the speech language is optional.
+<pre><code>Transcribe speech in the language of the recording. The optional
+two-letter _LANG_ identifies the input language.
 Speech will be transcribed or translated to the target LANG.
 
-Set twice to phrase or thrice for word-level timestamps (-www).
+Set twice to phrase or thrice for word-level timestamps (-www),
+when supported by the model.
 
 With `options -vv`, stop voice recorder on silence auto detection.</code></pre>
 </dd>
@@ -449,8 +450,8 @@ of model specs.</p>
 [<em>xhigh</em>|<em>high</em>|<em>medium</em>|<em>low</em>|<em>minimal</em>|<em>none</em>]
 (OpenAI)</p>
 <p><strong>--think</strong>
-[<em>max</em>|<em>high</em>|<em>medium</em>|<em>low</em>] (Anthropic
-claude-{sonnet,opus}-4-6+)</p>
+[<em>max</em>|<em>high</em>|<em>medium</em>|<em>low</em>] (Anthropic /
+Google)</p>
 <dl>
 <dt><strong>--think</strong> [<em>token_num</em>] (Anthropic /
 Google)</dt>
@@ -494,7 +495,7 @@ Set _MODEL_ name as &quot;_._&quot; to pick from the list.</code></pre>
 </dd>
 <dt><strong>-n</strong>, <strong>--results</strong> [<em>NUM</em>]</dt>
 <dd>
-<p>Number of results. Def=<em>1</em>.</p>
+<p>Number of results. Def=<em>unset</em>.</p>
 </dd>
 <dt><strong>-p</strong>, <strong>--top-p</strong> [<em>VAL</em>]</dt>
 <dd>
@@ -515,7 +516,8 @@ Set _MODEL_ name as &quot;_._&quot; to pick from the list.</code></pre>
 </dd>
 <dt><strong>-s</strong>, <strong>--stop</strong> [<em>SEQ</em>]</dt>
 <dd>
-<p>Stop sequences, up to 4. Def="<em>&lt;|endoftext|&gt;</em>".</p>
+<p>Stop sequences, up to 4. Def="<em>unset</em>".
+<!-- \<|endoftext|> --></p>
 </dd>
 <dt><strong>-S</strong>, <strong>--instruction</strong>
 [<em>INSTRUCTION</em>|<em>FILE</em>]</dt>
@@ -574,8 +576,9 @@ These are aliases to **-HH** and **-HHH**, respectively.</code></pre>
 </dd>
 <dt><strong>--tmp</strong></dt>
 <dd>
-<p>Temporary cache location. Defaults to subdirectory in
-<code>$CACHEDIR</code>, <code>$TMPDIR</code>, or <code>/tmp</code>.</p>
+<p>Use a temporary directory for cache and output files. Set twice to
+use <code>$TMPDIR</code> (or <code>/tmp</code>) rather than the script
+cache as its base. The directory is not removed on exit.</p>
 </dd>
 </dl>
 <h2 id="configuration-file">Configuration File</h2>
@@ -613,7 +616,7 @@ These are aliases to **-HH** and **-HHH**, respectively.</code></pre>
 : (Retired) GitHub Models integration (chat).
  -->
 <dl>
-<dt><strong>--google</strong>, <strong>-goo</strong></dt>
+<dt><strong>--google</strong>, <strong>--goo</strong></dt>
 <dd>
 <p>Google Gemini integration (cmpls/chat).</p>
 </dd>
@@ -654,11 +657,12 @@ These are aliases to **-HH** and **-HHH**, respectively.</code></pre>
 </dd>
 <dt><strong>--cache-enable</strong></dt>
 <dd>
-<p>Enable the upstream 5-min cache option for Anthropic API.</p>
+<p>Enable Anthropic prompt caching (TTL 5m, or
+<strong>$ANTHROPICAI_CACHE_CONTROL_TTL</strong>).</p>
 </dd>
 <dt><strong>--cache-disable</strong></dt>
 <dd>
-<p>Disable the 5-min ephemeral cache for Anthropic API (default).</p>
+<p>Disable upstream prompt caching for Anthropic API (default).</p>
 </dd>
 <dt><strong>--fold</strong> (<em>defaults</em>),
 <strong>--no-fold</strong></dt>
@@ -739,7 +743,10 @@ May be set multiple times.</code></pre>
 <dt><strong>-Z</strong>, <strong>-ZZ</strong>, <strong>-ZZZ</strong>,
 <strong>--last</strong></dt>
 <dd>
-<p>Print JSON data of the last responses.</p>
+<pre><code>Dump the last JSON response from the API.
+
+Prefer this instance&#39;s response (-Z), the shared response (-ZZ),
+or the raw stream (-ZZZ). Outside chat, -Z and -ZZ normally coincide.</code></pre>
 </dd>
 </dl>
 <h1 id="chat-completion-mode">CHAT COMPLETION MODE</h1>
@@ -855,10 +862,10 @@ model list.</p>
 <p>List models with <code>option -l</code> or run <code>/models</code>
 in chat mode.</p>
 <p>Set <em>maximum response tokens</em> with <code>option</code>
-“<code>-</code><em>NUM</em>” or “<code>-M</code> <em>NUM</em>”. This
-defaults to <em>4096</em> tokens and <em>25000</em> for reasoning
-models, or disabled when running on chat completions and responses
-endpoints.</p>
+“<code>-</code><em>NUM</em>” or “<code>-M</code> <em>NUM</em>”. The
+response limit starts at <em>4096</em> and is adjusted to model
+capacity. Reasoning settings may raise it. In chat and Responses modes
+the limit may be omitted; Anthropic still requires it.</p>
 <p>If a second <em>NUM</em> is given to this option, <em>maximum model
 capacity</em> will also be set. The option syntax takes the form of
 “<code>-</code><em>NUM/NUM</em>”, and “<code>-M</code>
@@ -898,8 +905,8 @@ input</strong> (Whisper) support. Additionally, set
 <code>option -z</code> to enable <strong>text-to-speech</strong> (TTS)
 models and voice out.</p>
 <h1 id="text-to-speech-tts">TEXT-TO-SPEECH (TTS)</h1>
-<p><code>Option -z</code> synthesises voice from text (TTS models). Set
-a <em>voice</em> as the first positional parameter (“<em>alloy</em>”,
+<p><code>Option -z</code> synthesises speech from text. Set a
+<em>voice</em> as the first positional parameter (“<em>alloy</em>”,
 “<em>echo</em>”, “<em>fable</em>”, “<em>onyx</em>”, “<em>nova</em>”, or
 “<em>shimmer</em>”).</p>
 <p>Set the second positional parameter as the <em>voice speed</em>
@@ -910,8 +917,8 @@ name</em> or the <em>format</em>, such as “<em>./new_audio.mp3</em>”
 <p>Do mind that GroqAI’s Orpheus has the specific output format
 “<em>wav</em>”, as well as different voice names such as daniel, autumn,
 diana, etc.</p>
-<p>Set <code>options -zv</code> to <em>not</em> play received
-output.</p>
+<p>Set <code>options -zv</code> to <em>not</em> play received output in
+stand-alone mode.</p>
 <h1 id="multimodal-audio-models">MULTIMODAL AUDIO MODELS</h1>
 <p>Audio models for chatting interface, such as <em>gpt-4o-audio</em>,
 deal with audio input and output directly.</p>
@@ -987,7 +994,7 @@ class="uri">https://platform.openai.com/examples</a>.</p>
 <p>Set the <code>option -c</code> to start chat completions mode. More
 recent models are also the best option for many non-chat use cases.</p>
 <h3 id="text-completions-chat">2.2 Text Completions Chat</h3>
-<p>Set <code>options -bcd</code> to start chat mode of text completions.
+<p>Set <code>options -cd</code> to start chat mode of text completions.
 It keeps a history file, and keeps new questions in context. This works
 with a variety of models. Set <code>option -E</code> to exit on
 response.</p>
@@ -1165,7 +1172,7 @@ as as suffix command, see examples below.</li>
 <tr>
 <td style="text-align: left;"><code>!cache</code></td>
 <td style="text-align: left;">-</td>
-<td>Toggle prompt caching (<strong>Anthropic only</strong>).</td>
+<td>Cycle prompt cache 5m/1h/off (<strong>Anthropic only</strong>).</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>!cat</code></td>
@@ -1748,8 +1755,8 @@ for the current session. If a double comma is used instead, such as
 “<code>-S,,</code><em>my_prompt</em>”, permanently edit the prompt
 template file and then load it. Use “<code>-S .?</code>” to list all
 available custom prompts.</p>
-<p>These operators also set corresponding history files
-automatically.</p>
+<p>New prompt templates use the <em>.pr</em> extension. These operations
+set corresponding history files automatically.</p>
 <p>Do backup your important custom prompts! They are usually located at
 “<code>~/.cache/chatgptsh/*.pr</code>”.</p>
 <h1 id="awesome-prompts">AWESOME PROMPTS</h1>
@@ -1837,8 +1844,8 @@ many results to continue the out-painting process step-wise.
 following the input audio file. A prompt may also be set as last
 positional parameter to help guide the model. This prompt should match
 the audio language.</p>
-<p>If the last positional argument is “.” or “last” exactly, it will
-resubmit the last recorded audio input file from cache.</p>
+<p>Set <code>.</code>, <code>last</code>, or <code>retry</code> in place
+of the audio file to resubmit the cached recording.</p>
 <p>Note that if the audio language is different from the set language
 code, output will be on the language code (translation).</p>
 <h2 id="translations">Translations</h2>
@@ -1899,9 +1906,11 @@ an example on how to set up <strong>Novita API integration</strong>.</p>
 <p>Some service providers and models may also work with pure text
 completions, which is turned on with command-line
 <code>option -cd</code> instead.</p>
-<p>Prompt caching is manually enabled for Anthropic API and models,
-<!-- This feature may be eventually enabled for Google Gemini models, -->
-see <strong>BUGS section</strong>.</p>
+<p>Explicit prompt caching is off by default for Anthropic, including
+Claude models on OpenRouter. Set <code>option --cache-enable</code>, or
+run <code>/cache</code> in chat to cycle through <em>5m</em>,
+<em>1h</em>, and <em>off</em>.
+<!-- This feature may be eventually enabled for Google Gemini models, --></p>
 <h1 id="environment">ENVIRONMENT</h1>
 <p><strong>BLOCK_USR</strong></p>
 <dl>
@@ -1933,7 +1942,7 @@ see <strong>BUGS section</strong>.</p>
 </dd>
 <dt><strong>INSTRUCTION_SPEECH</strong></dt>
 <dd>
-<p>TTS transcription model instruction (gpt-4o-tts models).</p>
+<p>Speech synthesis instruction (e.g. <em>gpt-4o-mini-tts</em>).</p>
 </dd>
 </dl>
 <p><strong>LC_ALL</strong></p>
@@ -2018,15 +2027,18 @@ and DeepSeek APIs.</p>
 </dl>
 <h1 id="web-search">Web Search</h1>
 <h2 id="simple-search-dump">Simple Search Dump</h2>
-<p>To ground a user prompt with search results, run chat command
-“<code>/g [prompt]</code>”.</p>
-<p>Default search provider is Google. To select a different search
-provider, run “<code>//g [prompt]</code>” and choose amongst
-<em>Google</em>, <em>DuckDuckGo</em>, or <em>Brave</em>.</p>
-<p>Running “<code>//g [prompt]</code>” will always use the in-house
-solution instead of any service provider specific web search tool.</p>
-<p>A cli-browser is required, such as <strong>w3m</strong>,
-<strong>elinks, </strong>links<strong>, or </strong>lynx**.</p>
+<p>Command <code>/g [prompt]</code> uses the provider’s web search tool
+when available (OpenAI, Anthropic, Google, or OpenRouter) in order to
+ground prompt and session to arbitrary facts. With DeepSeek, it queries
+the search API. Otherwise, the script dumps <em>DuckDuckGo</em>
+results.</p>
+<p>Run <code>//g [prompt]</code> to pick a search engine instead.
+Choices include <em>Brave</em>, <em>Bing RSS</em>, <em>Google News
+RSS</em>, <em>DeepSeek</em>, and <em>Mwmbl</em>. DeepSeek search
+requires <code>$DEEPSEEK_API_KEY</code>.</p>
+<p>A cli-browser such as <strong>w3m</strong>, <strong>elinks</strong>,
+<strong>links</strong>, or <strong>lynx</strong> can dump result pages
+as text. The fallback is <strong>cURL</strong>.</p>
 <h2 id="openai-web-search">OpenAI Web Search</h2>
 <p>Use the in-house solution above, or select models with “search” in
 the name, such as “gpt-4o-search-preview”.</p>
@@ -2098,8 +2110,8 @@ and background colours can be set with <em>$On_Yellow</em>,
 <em>$On_Blue</em>, etc.</p>
 <p>Alternatively, raw escaped colour sequences, such as
 <em>\u001b[0;35m</em>, and <em>\u001b[1;36m</em> may be set.</p>
-<p>Theme colours are named variables from <code>Colour1</code> to about
-<code>Colour11</code>, and may be set with colour-named variables or raw
+<p>Theme colours are named variables from <code>Color1</code> to about
+<code>Color12</code>, and may be set with colour-named variables or raw
 escape sequences (these must not change cursor position).</p>
 <h1 id="configuration-and-cache-files">CONFIGURATION AND CACHE
 FILES</h1>
@@ -2122,6 +2134,13 @@ slow down script startup. It can be safely removed if necessary.</li>
 text and data. These files are safe to remove and are not intended for
 backup.</li>
 </ul>
+<p>Concurrent instances are supported. Chat sessions keep track of their
+unique working buffers, which are removed on exit, and files left behind
+by crashed instances are eventually swept away. Stand-alone functions,
+such as options <code>-w</code> and <code>-l</code>, still write to
+shared cache files and may overlap under heavy simultaneous use. For
+separate working files, set option <code>--tmp</code> or a unique
+<code>$CACHEDIR</code> path.</p>
 <p><strong>Backup Recommendation:</strong> It is strongly recommended to
 back up session record files (tsv) and prompt files (pr), as well as the
 configuration file (“~/.chatgpt.conf”, or the path set by “$CHATGPTRC”)
@@ -2136,7 +2155,9 @@ on screen.</p>
 <p>During <em>cURL</em> requests, press &lt;<em>CTRL-C</em>&gt; once to
 interrupt the call.</p>
 <p>Press &lt;<em>CTRL-\</em>&gt; to exit from the script (send
-<em>QUIT</em> signal), or “<em>Q</em>” in user confirmation prompts.</p>
+<em>QUIT</em> signal), or “<em>Q</em>” in confirmation menus.</p>
+<p>Press “<em>?</em>” at prompt menus to list the available option
+keys.</p>
 <h1 id="notes">NOTES</h1>
 <p>Stdin text is appended to any existing command line PROMPT.</p>
 <p>Input sequences “<em>\n</em>” and “<em>\t</em>” are only treated
@@ -2180,6 +2201,7 @@ input (STT, Whisper)</li>
 - Termux system</li>
 <li><code>poppler</code>/<code>gs</code>/<code>abiword</code>/<code>ebook-convert</code>/<code>LibreOffice</code>
 - Dump PDF or Doc as text</li>
+<li><code>xmlstarlet</code> - Extract text from RSS search results</li>
 <li><code>dialog</code>/<code>kdialog</code>/<code>zenity</code>/<code>osascript</code>/<code>termux-dialog</code>
 - File picker</li>
 <li><code>yt-dlp</code> - Dump YouTube captions</li>
@@ -2202,12 +2224,14 @@ December-2025 with script version v0.123.</p>
     https://gitlab.com/fenixdragao/shellchatgpt/-/tree/22f7c89b1dc012e16c796e45ac5c0a3aef9e7e3e
      -->
 <h1 id="bugs">BUGS</h1>
-<p>This programme is meant to be run as a single instance per user.
-Instances share the same cache files, so running several at once will
-truncate files that another instance is still receiving data from the
-APIs into, leaving you with corrupted or incomplete data. As
-workarounds, use the <code>--tmp</code> option or a unique directory
-path in environment variable <code>$CACHEDIR</code>.</p>
+<p>A history file should be used by a single chat session at a time.
+Concurrent sessions on the same TSV file read from and append to it in
+turn, interleaving entries and disrupting each other’s context. When the
+line count of the active history file changes, the programme warns and
+offers to fork the session. Edits that preserve the line count don’t
+trigger the check.</p>
+<p>When the history file is modified outside the current session, the
+programme warns and offers to fork the session.</p>
 <p>Prompt caching may render (havoc) seemingly higher token counts
 recorded in the local session history database due to cached tokens,
 e.g. xAI reasoning models. Service providers may actually inject (though
@@ -2244,10 +2268,12 @@ directory for both ephemeral data and extended data.</p>
 prompt <code>.pr</code> files could have been placed in
 <code>~/.config</code> alongside with the configuration file. On
 retrospective, user prompts <code>.pr</code> should always have been
-<code>.md</code> files by defaults, and the configuration file should
-also have been named <code>.chatgptrc</code> from the start.</p>
+<code>.md</code> files by defaults, and, to a lesser impact, the
+configuration file could have been named <code>.chatgptrc</code> from
+the start.</p>
 <p>Bash truncates input on “\000” (null).</p>
-<p>Garbage in, garbage out. An idiot savant.</p>
+<p>Garbage in, garbage out. An idiot savant.
+<!-- perfectly clear questions may still get wrong answers.. --></p>
 <p>The script logic resembles a bowl of spaghetti code after a cat
 fight.</p>
 <!--
@@ -2274,7 +2300,8 @@ cursor one char and press the up arrow key.
 `Ksh2020` lacks functionality compared to `Ksh83u+`, such as `read`
 with history, so avoid it.
 -->
-<!--
-# EXAMPLES -->
+<!-- review:
+  pandoc -s -f markdown -t man man/chatgpt.sh.1.md | man -l -
+    -->
 </body>
 </html>

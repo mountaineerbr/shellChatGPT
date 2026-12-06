@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # chatgpt.sh -- Shell Wrapper for ChatGPT/STT/TTS and LLM Providers
-# v0.137.2  nov/2026  by mountaineerbr  GPL+3
+# v0.138  dec/2026  by mountaineerbr  GPL+3
 set -o pipefail; shopt -s extglob checkwinsize cmdhist lithist histappend;
 ((COLUMNS>8)) || COLUMNS=80; ((LINES>4)) || LINES=24; export COLUMNS LINES;
 
@@ -18,7 +18,7 @@ set -o pipefail; shopt -s extglob checkwinsize cmdhist lithist histappend;
 # Text cmpls model
 MOD="gpt-3.5-turbo-instruct"
 # Chat cmpls model
-MOD_CHAT="${MOD_CHAT:-gpt-6-astra}"
+MOD_CHAT="${MOD_CHAT:-gpt-6.2-astra}"
 MOD_CHAT_DEF=$MOD_CHAT
 MOD_AUDIO="${MOD_AUDIO:-whisper-1}"  #gpt-4o-mini-transcribe
 # Speech model (TTS)
@@ -30,7 +30,7 @@ MOD_LOCALAI="${MOD_LOCALAI:-${LOCALAI_MODEL:-phi-4}}"
 # Ollama model
 MOD_OLLAMA="${MOD_OLLAMA:-${OLLAMA_MODEL:-llama4}}"
 # Google AI model
-MOD_GOOGLE="${MOD_GOOGLE:-${GEMINI_MODEL:-gemini-flash-latest}}"
+MOD_GOOGLE="${MOD_GOOGLE:-${GEMINI_MODEL:-gemini-4-hydrogen}}"  #gemini-flash-latest
 # Mistral AI model
 MOD_MISTRAL="${MOD_MISTRAL:-${MISTRAL_MODEL:-mistral-large-latest}}"
 MOD_AUDIO_MISTRAL="${MOD_AUDIO_MISTRAL:-voxtral-mini-latest}"
@@ -49,11 +49,11 @@ OPTZ_VOICE_GROQ="daniel"  #autumn diana hannah austin troy
 # Anthropic model
 MOD_ANTHROPIC="${MOD_ANTHROPIC:-${ANTHROPIC_MODEL:-claude-sonnet-5-5}}"
 # OpenRouter API model
-MOD_OPENROUTER="${MOD_OPENROUTER:-${OPENROUTER_MODEL:-~moonshotai/kimi-latest}}"
+MOD_OPENROUTER="${MOD_OPENROUTER:-${OPENROUTER_MODEL:-moonshotai/kimi-k3.1-pro}}"  #~moonshotai/kimi-latest
 # xAI model
 MOD_XAI="${MOD_XAI:-${XAI_MODEL:-grok-latest}}"
 # DeepSeek model
-MOD_DEEPSEEK="${MOD_DEEPSEEK:-${DEEPSEEK_MODEL:-deepseek-v4-flash}}"
+MOD_DEEPSEEK="${MOD_DEEPSEEK:-${DEEPSEEK_MODEL:-deepseek-flash}}"
 # Bash readline mode
 READLINEOPT="emacs"  #"vi"
 # Stream response
@@ -115,11 +115,11 @@ OPTFOLD=1
 #START=""
 #  Chat mode of text cmpls sets "\nQ: " and "\nA:"
 # Reasoning effort
+# OpenAI: effort -- none, minimal, low, medium, high, xhigh
+# Anthropic: {sonnet,opus}-4-6+ -- low, medium, high, or max
+# Anthropic: reasoning budget -- tokens
+# Gemini: thinking budget -- tokens
 #REASON_EFFORT=
-#OpenAI: effort -- none, minimal, low, medium, high, xhigh
-#Anthropic: {sonnet,opus}-4-6+ -- low, medium, high, or max
-#Anthropic: reasoning budget -- tokens
-#Gemini: thinking budget -- tokens
 # OpenAI model verbosity
 #VERBOSITY=""  #low, medium, or high
 #Whisper text context max chars
@@ -130,8 +130,15 @@ MODEL_SPECS_DISABLE=0  #-1, 0, or 1
 LITELLM_MODEL_SPECS_DISABLE=0  #-1, 0, or 1
 # Anthropic cache control (5min cache)
 ANTHROPICAI_CACHE_CONTROL_DISABLE=1  #0 or 1
+# Anthropic cache minimum lifetime (TTL, at 1.25x and 2x the price)
+#ANTHROPICAI_CACHE_CONTROL_TTL="5m"  #5m or 1h
 # Mistral reasoning control
 MISTRALAI_REASONING_CONTROL_DISABLE=1  #-1, 0, or 1
+# xAI Grok custom moderation guidelines
+XAI_GUIDELINES_DISABLE=1  #0=add, 1=omit
+# Keep shared cache files and skip cache cleanup
+# (unsafe with concurrent instances)
+#LEGACY_CACHE_NAMES=0
 
 # INSTRUCTION
 # Chat completions, chat mode only
@@ -192,6 +199,14 @@ FILEFIFO="${CACHEDIR%/}/fifo.buff"
 FILEMODEL="${CACHEDIR%/}/models.txt"
 FILELITELLM="${CACHEDIR%/}/model_prices_and_context_window.json"
 FILESPECS="${CACHEDIR%/}/model_specs.tsv"
+
+FILE_DEF=$FILE
+FILESTREAM_DEF=$FILESTREAM
+FILEFIFO_DEF=$FILEFIFO
+FILETXT_DEF=$FILETXT
+FILEINW_DEF=$FILEINW
+FILEOUT_TTS_DEF=$FILEOUT_TTS
+
 USRLOG="${OUTDIR%/}/${FILETXT##*/}"
 HISTFILE="${CACHEDIR%/}/history_bash"
 HISTCONTROL=erasedups:ignoredups
@@ -231,6 +246,7 @@ PLACEHOLDER='sk-CbCCb0CC0bbbCbb0CCCbC0CbbbCC00bC00bbCbbCbbbCbb0C'
 
 TIME_ISO8601_FMT='%Y-%m-%dT%H:%M:%S%z'
 TIME_RFC5322_FMT='%a, %d %b %Y %H:%M:%S %z'
+((EXPIRY>0)) || ((EXPIRY= (7*24*60*60) + (RANDOM * (RANDOM%2 ? -1 : 1) ) )) || ((EXPIRY= 7*24*60*60 ))  #stale cache files (secs)
 
 SCRIPT_NAME="${0##*/}"
 
@@ -427,14 +443,14 @@ Keybindings
       Press <CTRL-L> to redraw readline buffer (user input) on screen.
       Press <CTRL-C> during cURL requests to interrupt the call.
       Press <CTRL-\\> to terminate the script at any time (QUIT signal),
-      or \`Q' in user confirmation prompts.
+      or \`Q' in user confirmation menus.
+      Press \`?' at prompt menus to list the available option keys.
 
 
 Notes
-	This programme is meant to be run as a single instance per user.
-	Concurrent instances share cache files and will truncate them
-	while API data is still being written. As clunky workarounds,
-	use the \`--tmp' option, or a different \`\$CACHEDIR' envar path.
+	Run concurrent chats with separate history files. Stand-alone calls
+	such as -w and -l write to shared cache files and may overlap under
+	heavy simultaneous use; set option --tmp for separate working cache.
 
 	Prompt caching may render (havoc) seemingly higher token counts
 	recorded in the local session history database due to automatic
@@ -476,7 +492,7 @@ Command List
      !!i     !!info             Monthly usage stats (OpenAI).
       !j      !jump             Jump to request, append response primer.
      !!j     !!jump             Jump to request, no response priming.
-    !cache    -                 Toggle prompt caching (Anthropic only).
+    !cache    -                 Cycle prompt cache 5m/1h/off (Anthropic).
      !cat     -                 Cat prompter (one-shot, ctrl-d). ‡
      !cat     !cat: [TXT|URL|PDF] Cat text or PDF file, dump URL.
      !clot   !!clot             Flood TTY with patterns (visual separator).
@@ -600,9 +616,9 @@ Options
 	--api-key  [KEY]
 		The API key to use (OpenAI only).
 	--cache-enable
-		Enable the upstream 5-min cache for Anthropic API.
+		Enable Anthropic prompt caching (TTL 5m).
 	--cache-disable
-		Disable the 5-min cache for Anthropic (default).
+		Disable upstream prompt caching for Anthropic API (default).
 	--fold (defaults), --no-fold
 		Set or unset response folding (wrap at white spaces).
 	-h, --help
@@ -633,7 +649,7 @@ Options
 	-Y, --no-tik  (defaults)
 		Unset tiktoken use (cmpls/chat).
 	-Z, -ZZ, -ZZZ, --last
-		Print data from the last JSON responses.
+		Dump last response: this chat (-Z), shared (-ZZ), raw stream (-ZZZ).
 
 	Service Providers
 	--anthropic
@@ -787,7 +803,7 @@ Options
 		tokens, thrice to available encodings. Set the model
 		or encoding with option -m. It heeds options -bcdm.
 	-w, --transcribe  [AUD] [LANG] [PROMPT]
-		Transcribe audio file into text (transcription models, STT).
+		Transcribe audio file into text (whisper models, STT).
 		LANG is optional. A prompt that matches the audio language
 		is optional. Set twice to phrase or thrice for word-level
 		timestamps (-www). With -vv, stop voice recorder on silence.
@@ -908,7 +924,7 @@ function model_capf
 		open-mixtral-8x22b|text-davinci-002-render-sha|*-64k*)
 			MODMAX=64000;;
 		compound-beta*|gemma2-9b-it|llama-guard*|jais-30b-chat|\
-		llama-3-*-instruct|hermes-2-pro-llama*|l3*|*-8k*) MODMAX=8192;;
+		llama-3-*-instruct|hermes-2-pro-llama*|l3*) MODMAX=8192;;
 		meta-llama-3-70b-instruct|meta-llama-3-8b-instruct|\
 		code-davinci-00[2-9]*|*-8k*)
 			MODMAX=8001;;
@@ -927,13 +943,13 @@ function model_capf
 		phi-4|*turbo*16k*|gpt-3.5-turbo-1106|*-16k*)
 			MODMAX=16384;;
 		*llama-3.1-70b-instruct|*mistral-7b-instruct|*wizardlm-2-7b|*qwen-2-7*b-instruct*|\
-		gpt-4*32k*|*32k|*mi[sx]tral*|*codestral*|mistral-small|*mathstral*|*moderation*|\
-		grok-2-vision*|gemma-3-[14]*|phi-4-reasoning|*voxtral-mini*|*voxtral-small*)
+		gpt-4*32k*|*32k|mistral-small|*mathstral*|*moderation*|grok-2-vision*|\
+		gemma-3-[14]*|phi-4-reasoning|*voxtral-mini*|*voxtral-small*)
 			MODMAX=32768;;
 		gpt-[5].1*) ((MOD_REASON || ${REASON_EFFORT:+1}0)) && MODMAX=196000 || MODMAX=400000;;
 		gpt-[5]*) MODMAX=400000;;  #*#
 		grok-4.20*) MODMAX=2000000;;
-		gpt-[6-9]*|deepseek-v[4-9]*|grok-[4-9][.-]*|grok-latest) MODMAX=1000000;;  #*#
+		gpt-[6-9]*|deepseek-v[4-9]*|deepseek-flash|grok-[4-9][.-]*|grok-latest) MODMAX=1000000;;  #*#
 		gpt-[4-9].[1-9]*|gpt-[5-9][!.a-z]*) MODMAX=1047576;;  #*#
 		o1-*preview*|o1-*mini*|gpt-[4-9].[1-9]*|gpt-[4-9][a-z]*|chatgpt-*|gpt-[5-9]*|\
 		gpt-4-*preview*|gpt-4-vision*|gpt-4-turbo|gpt-4-turbo-202[4-9]-*|gpt-4-1106*|\
@@ -958,6 +974,7 @@ function model_capf
 		*openhermes-2.5-mistral-7b|*midnight-rose-70b|\
 		gpt-4*|*-bison*|*-unicorn|*wizardlm-2-8x22b)
 			MODMAX=65535;;
+		*mi[sx]tral*|*codestral*) MODMAX=32768;;
 		qwen2.5-vl-72b-instruct) MODMAX=96000;;
 		magistral-small*|magistral-medium*|magistral*|\
 		qwen3-*-a*-fp8|qwen3-32b-fp8) MODMAX=40960;;  #*#
@@ -980,7 +997,7 @@ function get_file_mtime
 {
 	typeset file ts
 	file="$1" ts=""
-	[[ ! -s "$file" ]] && echo 0 && return 0
+	[[ -f "$file" ]] || return 1
 
 	# GNU stat or BSD stat
 	if ts=$(stat -c %Y "$file" 2>/dev/null) ||
@@ -999,22 +1016,24 @@ function get_file_mtime
 function update_litellm_specs
 {
 	typeset cache_file="$1"
-	typeset now ts url
-	now=$(date +%s)
+	typeset now ts url tmp
+	now=$(printf '%(%s)T' -1 || date +%s)
 	ts=$(get_file_mtime "$cache_file")
+	tmp="${cache_file}.tmp.$$.${BASHPID:-$$}"
 	url="https://raw.githubusercontent.com/BerriAI/litellm/refs/heads/main/model_prices_and_context_window.json"
 
-	if (( now - ts > 604800 ))
+	if [[ ! -s "$cache_file" ]] || (( now - ts > EXPIRY ))
 	then 	_warmsgf "Updating LiteLLM model specs cache..." >&2
 
-		curl -sfSL --compressed --connect-timeout 5 --max-time 16 "$url" -o "${cache_file}.tmp" &&
-		[[ -s "${cache_file}.tmp" ]] &&
-		mv -f "${cache_file}.tmp" "${cache_file}"
+		curl -sfSL --compressed --connect-timeout 5 --max-time 16 "$url" -o "$tmp" &&
+		[[ -s "$tmp" ]] && mv -f -- "$tmp" "${cache_file}" || {
+			[[ ! -f "$tmp" ]] || rm -- "$tmp";
+			return 1;
+		}
 	fi
 }
 
-#get_model_context_limit_helper()
-function get_model_context_limit_helper()
+get_model_context_limit_helper()
 {
  	((MODEL_SPECS_DISABLE<1)) || return;
  	((MODEL_SPECS_DISABLE<=0 && LITELLM_MODEL_SPECS_DISABLE>=0)) || return;
@@ -1023,28 +1042,32 @@ function get_model_context_limit_helper()
 		t=( $(grep -F -i -e "${1}"$'\t'"${2}"$'\t' -- "$FILESPECS" | sed -n '$ p') ) && ((${#t[@]}))
 	then
 		tkn=${t[${#t[@]}-1]};
-		skip=1;
+		skip_rec=1;
 	else
 		! :;
 	fi
 }
 
+#select model capacity automagically
 function get_model_context_limit
 {
-	typeset model modeld skip provider tkn OPTL
+	typeset FILE="${FILE%.*}.$$.${BASHPID:-$$}.${FILE##*.}"  #caught by cleanupf()
+	typeset model modeld skip_rec skip_get provider tkn OPTL
 	typeset -a t; model=$1 OPTL=1;
 
+	((${#model})) || return;
 	[[ -d "$CACHEDIR" ]] || mkdir -p -- "$CACHEDIR" || return;
 
 	# Determine provider prefix
 	if ((OPENAI))
 	then 	provider="openai"
+		skip_get=1
 		false                 #model specs not provided
 	elif ((MISTRALAI))  #mistralai
 	then 	provider="mistral"    #max_context_length
 	elif ((GROQAI))
 	then 	provider="groq"       #context_window,context_length
-	elif ((GOOGLEAI))  #google, vertex_ai
+	elif ((GOOGLEAI))   #google, vertex_ai
 	then 	provider="gemini"     #inputTokenLimit
 	elif ((XAI))
 	then 	provider="xai"        #long_context_threshold
@@ -1054,15 +1077,18 @@ function get_model_context_limit
 	then 	provider="openrouter" #context_length
 	elif ((DEEPSEEK))
 	then 	provider="deepseek"
+		skip_get=1
 		false
 	else 	provider="other"
+		skip_get=1
 		false
-	fi && {
- 		((MODEL_SPECS_DISABLE>0)) ||
- 		((MODEL_SPECS_DISABLE>=0 && LITELLM_MODEL_SPECS_DISABLE<0)) ||
-		get_model_context_limit_helper "${provider}" "${model}" ||
-		tkn=$(list_modelsf "$model" 2>/dev/null | jq -e -r '(.max_input_tokens//.input_tokens)//(.long_context_threshold//.context_threshold)//(.context_window)//((.top_provider.context_length)//.context_length)//(.max_context_length)//(.inputTokenLimit)//empty')
-	};
+	fi;
+
+ 	((MODEL_SPECS_DISABLE>0)) ||
+ 	((MODEL_SPECS_DISABLE>=0 && LITELLM_MODEL_SPECS_DISABLE<0)) ||
+	get_model_context_limit_helper "${provider}" "${model}" || ((skip_get)) ||
+	tkn=$(list_modelsf "$model" 2>/dev/null | jq -e -r '(.max_input_tokens//.input_tokens)//(.long_context_threshold//.context_threshold)//(.context_window)//((.top_provider.context_length)//.context_length)//(.max_context_length)//(.inputTokenLimit)//empty')
+	[[ ! -f "$FILE" ]] || rm -- "$FILE";
 
 	#fallback
 	if ((LITELLM_MODEL_SPECS_DISABLE<=0)) &&
@@ -1137,7 +1163,7 @@ function get_model_context_limit
   ) // empty
 ' "$FILELITELLM" 2>/dev/null)
 
-		#skip=1;
+		#skip_rec=1;
 	fi
 
 	#only last entry for the record file
@@ -1145,14 +1171,29 @@ function get_model_context_limit
 
 	if [[ -n "$tkn" && "$tkn" != *[!0-9]* && "$tkn" -gt 0 ]]
 	then
-		printf '%d\n' "$tkn" || skip=1;
+		printf '%d\n' "$tkn" || skip_rec=1;
 
-		((skip)) ||
-		printf '%s\t%s\t%d\n' "$provider" "$model" "$tkn" >>"$FILESPECS";
+		((skip_rec)) ||
+		printf '%s\t%s\t%d\n' "$provider" "${1:-$model}" "$tkn" >>"$FILESPECS";
 
 		return 0
 	else 	return 1
 	fi
+}
+
+#publish one complete file at its common path
+function cache_copyf
+{
+	typeset ret=$?; typeset tmp;
+	[[ -n "$1" && -n "$2" && -f "$1" ]] || return ${ret:-0};
+	[[ ! "$1" -ef "$2" ]] || return ${ret:-0};
+	[[ -s "$1" ]] || return ${ret:-0};
+
+	tmp=$(mktemp "${2}.tmp.$$.XXXXXX") || tmp="${2}.tmp.$$.${BASHPID:-$$}.${RANDOM:0:5}";
+
+	cp -f -- "$1" "$tmp" && mv -f -- "$tmp" "$2" || rm -f -- "$tmp";
+
+	return ${ret:-0};
 }
 
 #make cmpls request
@@ -1174,12 +1215,12 @@ function __promptf
 
 function _promptf
 {
-	typeset str
+	typeset str ret
 	json_minif;
 
 	if ((STREAM))
 	then 	set -- -s "$@" -S --no-buffer;
-		[[ -s $FILE ]] && mv -f -- "$FILE" "${FILE%.*}.2.${FILE##*.}"; : >"$FILE"  #clear buffer asap
+		: >"$FILE"  #clear buffer asap
 
 		if ((OPTC))
 		then 	str='"text"'; ((GOOGLEAI)) ||
@@ -1212,12 +1253,17 @@ function _promptf
 			else 	tee -- "$FILE";
 			fi;
 
-		fi
+		fi; ret=$?;  #preserve HTTP error body:
+		((ret && ret!=22)) || cache_copyf "$FILESTREAM" "$FILESTREAM_DEF";
 	else
 		{ test_cmplsf || ((OPTV>1)) ;} && set -- -s "$@"
 		set -- -\# "$@" -o "$FILE"
-		__promptf "$@"
+		: >"$FILE";
+		__promptf "$@"; ret=$?;
 	fi
+
+	cache_copyf "$FILE" "$FILE_DEF";
+	return ${ret:-0};
 }
 
 function promptf
@@ -1231,6 +1277,9 @@ function promptf
 		  REPLY_CMD_DUMP= SKIP_SH_HIST= WSKIP= XSKIP= SKIP=;  #E#
 		  return 200 ;}
 	fi
+
+	#update COLUMNS before forking
+	"${WINSIZE_REFRESH_CMD:-:}";
 
 	if ((STREAM))
 	then
@@ -1256,9 +1305,9 @@ function promptf
 
 	fi & pid=$! PIDS+=($!)  #catch <CTRL-C>
 
-	trap "trap 'exit' INT; kill -- $pid 2>/dev/null; echo >&2; TRAP_WEDIT=1 EDIT=1; ((MTURN)) || tty_sanityf || exit; ((!OPTEXIT)) || exit;" INT;
+	trap "trap 'exit 130' INT; kill -- $pid 2>/dev/null; echo >&2; TRAP_WEDIT=1 EDIT=1; ((MTURN)) || tty_sanityf || exit 130; ((!OPTEXIT)) || exit 130;" INT;
 	wait $pid; printf "${NC}\\n" >&2;
-	trap 'exit' INT; RET_APRF=;
+	trap 'exit 130' INT; RET_APRF=;
 	((STREAM)) && [[ -s $FILEFIFO ]] && {
 	  RET_APRF=$(<$FILEFIFO); : >"$FILEFIFO";
 	  #dont remove file as recreating it costs time!
@@ -1437,13 +1486,14 @@ function block_printf
 #prompt confirmation prompter
 function new_prompt_confirmf
 {
-	typeset REPLY extra
+	typeset REPLY extra opth
+	((COLUMNS>80)) && opth=", [?]"
 	case \ $*\  in 	*\ ed\ *) extra=", te[x]t_ed";; esac;
 	case \ $*\  in 	*\ whisper\ *) 	((OPTW)) && extra="${extra}, [W]hsp_append, [w]hsp_off, w[h]sp_retry";; esac;
 	case \ $*\  in 	*\ abort\ *) extra="${extra}, [a]bort";; esac;
 
-	_sysmsgf 'Confirm?' "[Y]es, [n]o, [e]dit, m[u]ltiline, [c]at${extra}, [r]edo, or [/]cmd " ''
-	REPLY=$(read_charf); _clr_lineupf $((8+1+39+${#extra}+20))  #!#
+	_sysmsgf 'Confirm?' "[Y]es, [n]o, [e]dit, m[u]ltiline, [c]at${extra}, [r]edo, [/]cmd${opth} " ''
+	REPLY=$(read_charf); _clr_lineupf $((8+1+39+${#extra}+16+${#opth}+1+${#REPLY}))  #!#
 	case "$REPLY" in
 		[Q]) 	return 202;;  #exit
 		[aq]) 	return 201;;  #abort
@@ -1457,6 +1507,22 @@ function new_prompt_confirmf
 		[WAPp]) return 195;;  #whisper append
 		[HhTt]) return 194;;  #whisper retry request
 		[NnOo]) REC_OUT=; return 1;;  #no
+		[?\;:]) printf "\n${BWHITE}--- %s ---${NC}\n" "Confirm Prompt" >&2;
+			printf "  ${BWHITE}%-15s${NC} %s\n" \
+				"[Y]es"         "Send prompt" \
+				"[n]o"          "Discard prompt buffer" \
+				"[e]dit"        "Edit in readline" \
+				"m[u]ltiline"   "Readline multiline (<Ctrl-D> flush)" \
+				"[c]at"         "Cat prompter (<Ctrl-D> flush)" \
+				"te[x]t_ed"     "Edit in \$EDITOR (one-shot)" \
+				"[r]edo"        "Redo input" \
+				"[W]hsp_append" "Append new STT recording" \
+				"[w]hsp_off"    "Disable STT voice mode" \
+				"w[h]sp_retry"  "Resubmit cached STT audio" \
+				"[/]cmd"        "Run chat command" \
+				"[a]bort / [Q]" "Abort edit / Quit script" >&2;
+			echo >&2;
+			new_prompt_confirmf "$@";;
 		[-/!]) 	echo $'\ncommand:' >&2;
 			OPTCTRD= readf -i "$REPLY" REPLY </dev/tty; echo >&2;
 			rcmdf "$REPLY"; echo >&2;
@@ -1489,7 +1555,7 @@ function readf
 function splayerf
 {
   (
-	trap 'exit' INT TERM;
+	trap 'exit 130' INT; trap 'exit 143' TERM;
 	: > "${1}" || exit;
 
 	((${#TERMUX_VERSION})) && sleep 0.8;
@@ -1688,22 +1754,25 @@ function _openf
 
 function prompt_audiof
 {
-	((OPTVV)) && { _warmsgf "Transcription:" "BaseURL: ${BASE_URL}${ENDPOINTS[EPN]}";
+	if ((OPTVV))
+	then 	_warmsgf "Transcription:" "BaseURL: ${BASE_URL}${ENDPOINTS[EPN]}";
 		_warmsgf "Transcription:" "Model: ${MOD_AUDIO:-unset},  Temp: ${OPTTW:-${OPTT:-unset}}";
-		_warmsgf "Transcription:" "Args[$#]: ${*:-unset}" ;}
+		_warmsgf "Transcription:" "Args[$#]: ${*:-unset}";
+	fi
 
-	curl -\# ${OPTV:+-Ss} ${FAIL} -L "${BASE_URL}${ENDPOINTS[EPN]}" \
+	if curl -\# ${OPTV:+-Ss} ${FAIL} -L "${BASE_URL}${ENDPOINTS[EPN]}" \
 		-X POST \
 		-H "Authorization: Bearer $OPENAI_API_KEY" \
 		-H 'Content-Type: multipart/form-data' \
 		-F file="@$1" \
 		-F model="${MOD_AUDIO}" \
 		-F temperature="${OPTTW:-${OPTT:-0}}" \
-		-o "$FILE" \
-		"${@:2}" && {
-	  [[ -d $CACHEDIR ]] && printf '%s\n\n' "$(<"$FILE")" >> "$FILEWHISPER";
-	  ((OPTV)) || _clr_lineupf; ((CHAT_ENV)) || echo >&2;
-	}
+		-o "$FILE"  "${@:2}"
+	then
+		[[ -d $CACHEDIR ]] && printf '%s\n\n' "$(<"$FILE")" >> "$FILEWHISPER";
+		((OPTV)) || _clr_lineupf; ((CHAT_ENV)) || echo >&2;
+	else 	return $?;
+	fi
 }
 
 function list_modelsf
@@ -1768,7 +1837,8 @@ function pick_modelf
 #get usage stats from *start of month* to *now*
 function get_infof
 {
-	typeset unix
+	typeset unix BASE_URL
+	BASE_URL="$OPENAI_BASE_URL_DEF";  #make sure its openai
 
 	# 1:Y 2:m 3:d 4:h 5:min 6:s  7:Y 8:m 9:d 10:h 11:min 12:s  # now  month_start
 	set -- $(printf '%(%Y %m %d %H %M %S)T' -1) $(printf '%(%Y %m 01 00 00 00)T' -1);
@@ -1776,7 +1846,7 @@ function get_infof
 	set -- $(printf '%(%s)T' -1) "$@";
 	unix=$(printf '%(%s)T' $((${1} - ${2})) );
 
-	[[ -s $FILE ]] && mv -f -- "$FILE" "${FILE%.*}.2.${FILE##*.}"; : >"$FILE"
+	: >"$FILE"
 
 	curl ${FAIL} -\# -L "${BASE_URL}${ENDPOINTS[13]}/costs?start_time=${unix}&limit=31" \
 	  -H "Authorization: Bearer ${OPENAI_ADMIN_KEY:?required}" -H "Content-Type: application/json" -o "$FILE" &&
@@ -1794,19 +1864,28 @@ function get_infof
 
 function lastjsonf
 {
-	if ((OPTZZ>2)) && [[ -s $FILE_PRE ]]  #google response
-	then 	jq . "$FILE_PRE" 2>/dev/null || cat -- "$FILE_PRE";
-		[[ -t 1 ]] && printf "${BWHITE}%s${NC}\\n" "$FILE_PRE" >&2;
-	elif ((OPTZZ>1)) && [[ -s ${FILE%.*}.2.${FILE##*.} ]]  #old response
-	then 	jq . "${FILE%.*}.2.${FILE##*.}" 2>/dev/null || cat -- "${FILE%.*}.2.${FILE##*.}";
-		[[ -t 1 ]] && printf "${BWHITE}%s${NC}\\n" "${FILE%.*}.2.${FILE##*.}" >&2;
-	elif [[ -s $FILE ]]  #last response
-	then 	jq . "$FILE" 2>/dev/null || cat -- "$FILE";
-		[[ -t 1 ]] && printf "${BWHITE}%s${NC}\\n" "$FILE" >&2;
-	elif [[ -s $FILESTREAM ]]
-	then 	jq . "$FILESTREAM" 2>/dev/null || cat -- "$FILESTREAM";
-		[[ -t 1 ]] && printf "${BWHITE}%s${NC}\\n" "$FILESTREAM" >&2;
-	fi;
+	typeset file stream
+	file=$FILE
+	stream=$FILESTREAM
+
+	#plain -Z: prefer this chat's raw body to another chat's response
+	((OPTZZ<2)) && [[ ! -s $file && -s $stream ]] && file=$stream;
+	[[ -s $file ]] || file=$FILE_DEF;
+	[[ -s $stream ]] || stream=$FILESTREAM_DEF;
+
+	if ((OPTZZ>2)) && [[ -s $stream ]]
+	then 	file=$stream;
+	elif ((OPTZZ>1)) && [[ -s $FILE_DEF ]]
+	then 	file=$FILE_DEF;
+	elif [[ -s $file ]]
+	then 	:;
+	elif [[ -s $stream ]]
+	then 	file=$stream;
+	else 	return 0;
+	fi
+
+	jq . "$file" 2>/dev/null || cat -- "$file";
+	[[ ! -t 1 ]] || printf "${BWHITE}%s${NC}\\n" "$file" >&2;
 }
 
 #set up context from history file ($HIST and $HIST_C)
@@ -1816,7 +1895,7 @@ function set_histf
 	time= token= string= stringc= stringd= max_prev= total_old= role= role_last= rest= sub= ind= nl=;
         typeset ANTHROPICAI_CACHE_CONTROL_DISABLE=1;  #cache breakpoints only on system + last user msg (max 4)
 	typeset -a MEDIA MEDIA_CMD; MEDIA=(); MEDIA_CMD=();
-	HIST_LOOP=0 MAX_PREV=0 HIST= HIST_C=;
+	HIST_LOOP=0 MAX_PREV= HIST= HIST_C=;
 
 	[[ -s $FILECHAT ]] || return;
 	((BREAK_SET)) && return;
@@ -1987,7 +2066,7 @@ function push_tohistf
 {
 	typeset string token time l n
 
-	string=$1; ((${#string})) || ((OPTCMPL)) || return; CKSUM_OLD=;
+	string=$1; ((${#string})) || ((OPTCMPL)) || return;
 	while read -r l; do 	((n++)) && break; done <<<$string;  #is single-line?
 	((n>1)) && string=$(tr $'\n' ' ' <<<$string);  #concatenate multiple lines
 
@@ -2026,7 +2105,7 @@ function token_prevf
 function send_tiktokenf
 {
 	kill -0 $COPROC_PID 2>/dev/null || return
-	{ 	printf '%s' "${1}" | LC_ALL=C  tr '\n' '\t';
+	{ 	((${#1})) && printf '%s' "${1}" | LC_ALL=C  tr '\n' '\t';
 		printf '\n';
 	} >&"${COPROC[1]}"
 }
@@ -2047,12 +2126,18 @@ function get_tiktokenf
 	fi
 }
 
+function tiktoken_worker
+{
+    trap '' INT;
+    PYTHONUNBUFFERED=1 HOPTTIK=1 tiktokenf;
+}
+
 #start tiktoken coproc
 function start_tiktokenf
 {
 	if ((OPTTIK)) && ! kill -0 $COPROC_PID 2>/dev/null
 	then
-		coproc { trap '' INT; PYTHONUNBUFFERED=1 HOPTTIK=1 tiktokenf ;}
+		coproc tiktoken_worker
 		PIDS+=($COPROC_PID)
 	fi
 }
@@ -2098,7 +2183,7 @@ except ImportError as e:
     sys.exit(1)
 
 opttiktoken, opttik = ${OPTTIKTOKEN:-0}, ${HOPTTIK:-0}
-optv, optl = ${OPTV:-0}, ${OPTL:-0}
+optv, optl, chat_env = ${OPTV:-0}, ${OPTL:-0}, ${CHAT_ENV:-0}
 mod, text = sys.argv[1], \"\"
 
 if opttik <= 0:
@@ -2118,7 +2203,8 @@ except Exception:
         enc = tiktoken.get_encoding(mod)
     except Exception:
         enc = tiktoken.get_encoding(\"${OPTTIK_ENC:-o200k_base}\")
-        print(\"Tiktoken: Unknown model/encoding, fallback\", str(enc), file=sys.stderr)
+        if chat_env == 0:
+            print(\"Tiktoken: Unknown model/encoding, fallback\", str(enc), file=sys.stderr)
 
 if opttik <= 0:
     encoded_text = enc.encode_ordinary(text)
@@ -2192,7 +2278,8 @@ function is_claude_new_thinkingf
 	claude-[1-3]*|claude-instant*|\
 	claude-opus-[1-4]|claude-opus-4[.-][0-5]*|\
 	claude-sonnet-[1-4]|claude-sonnet-4[.-][0-5]*|\
-	claude-haiku-[1-4]|claude-haiku-4[.-][0-5]*)
+	claude-haiku-[1-4]|claude-haiku-4[.-][0-5]*|\
+	claude*-[Mm]ythos*|claude*-[Ff]able*)
 		! :;;
 	*) 	:;;
 	esac
@@ -2585,16 +2672,33 @@ function set_tmpf
 {
 	CACHEDIR=$(TMPDIR=${CACHEDIR:-${TMPDIR:-/tmp}} mktemp -d) ||
 	CACHEDIR=$(mktemp -d) || return;
-	[[ -s "$FILETXT" ]] && cp -- "$FILETXT" "$CACHEDIR";
 	OUTDIR="$CACHEDIR" FILECHAT=;
-	set_pathsf;  #reset file paths!
+
+	cache_copyf "$FILE" "${CACHEDIR%%/}/${FILE_DEF##*/}";
+	((OPTW)) && cache_copyf "$FILEINW" "${CACHEDIR%%/}/${FILEINW_DEF##*/}";
+	((OPTX)) && if [[ -s "$FILETXT" ]]
+	then 	cache_copyf "$FILETXT" "${CACHEDIR%%/}/${FILETXT_DEF##*/}";
+	else 	cache_copyf "$FILETXT_DEF" "${CACHEDIR%%/}/${FILETXT_DEF##*/}";
+	fi
+
+	#remember own files before replacing the previous cache paths
+	shopt -s nullglob;
+	CACHE_FILES_RM+=(
+		"${FILE_DEF%.*}.$$".*  "${FILESTREAM_DEF%.*}.$$".*
+		"${FILEFIFO_DEF%.*}.$$".*  "${FILETXT_DEF%.*}.$$".*
+		"${FILEINW_DEF%.*}.$$".*  "${FILE_DEF%/*}"/*.tmp."$$"?(.*)
+	);
+	shopt -u nullglob;
+
+	set_pathsf &&  #reset file paths!
+	CACHE_FILES_RM+=( "$FILEFIFO" "${FILE%.*}.block.json" );
 }
 #umask 077
 
 #check input and run a chat command
 function cmdf
 {
-	typeset append filein fileinq outdir ans buff out var wc xskip pid m n
+	typeset append filein fileinq outdir urlq ans buff out var wc xskip pid m n
 	typeset -a argv args arr;
 	((${#HARGS})) || typeset HARGS;  #args for shell history (priority)
 	#deal with cmdf() recursive calls:
@@ -2629,7 +2733,7 @@ function cmdf
 					|| typeset MODEL_SPECS_DISABLE=-1;
 					typeset LITELLM_MODEL_SPECS_DISABLE=-1;
 					[[ -f $FILELITELLM ]] \
-					&& mv -fv "${FILELITELLM}" "${FILELITELLM%.*}.old.${FILELITELLM##*.}";
+					&& mv -fv -- "${FILELITELLM}" "${FILELITELLM%.*}.old.${FILELITELLM##*.}" >&2;
 					model_capf "$MOD";
 				elif [[ $* = N ]]
 				then 	typeset MODEL_SPECS_DISABLE=-1;
@@ -2689,6 +2793,7 @@ function cmdf
 			cmdmsgf 'Repetition Penalty' "$OPT_REPEAT"
 			;;
 		-C)
+			ckmarkf;
 			BREAK_SET= OPTRESUME=1 INSTRUCTION_OLD=${INSTRUCTION:-$INSTRUCTION_OLD} INSTRUCTION= GINSTRUCTION=;
 			cmdmsgf "Session Continue" $(_onoff ${OPTRESUME:-0});
 			;;
@@ -2708,8 +2813,15 @@ function cmdf
 			# Anthropic cache control
 			if ((ANTHROPICAI_CACHE_CONTROL_DISABLE>0))
 			then 	ANTHROPICAI_CACHE_CONTROL_DISABLE=0;
-				var="enabled";
+				ANTHROPICAI_CACHE_CONTROL_TTL="";  #api defaults
+				var="enabled (TTL 5 min)";
+			elif ((ANTHROPICAI_CACHE_CONTROL_DISABLE<=0)) &&
+				[[ ${ANTHROPICAI_CACHE_CONTROL_TTL:-5m} = 5m ]]
+			then 	ANTHROPICAI_CACHE_CONTROL_DISABLE=0;
+				ANTHROPICAI_CACHE_CONTROL_TTL="1h";
+				var="enabled (TTL 1 hour)";
 			else 	ANTHROPICAI_CACHE_CONTROL_DISABLE=1;
+				ANTHROPICAI_CACHE_CONTROL_TTL="";
 				var="disabled";
 			fi;
 			_cmdmsgf "Anthropic: Prompt Cache" "$var";
@@ -2755,16 +2867,16 @@ function cmdf
 			else 	break_sessionf;
 			fi;
 			[[ -n ${INSTRUCTION_OLD:-$INSTRUCTION} ]] && {
-			  ((OPTV==100)) || _sysmsgf 'INSTRUCTION:' "\`${INSTRUCTION_OLD:-$INSTRUCTION}'" 2>&1 | foldf >&2
+			  ((OPTV==100)) || _sysmsgf 'INSTRUCTION:' "\`\`${INSTRUCTION_OLD:-$INSTRUCTION}''" 2>&1 | foldf >&2
 			  ((GOOGLEAI)) && GINSTRUCTION=${INSTRUCTION_OLD:-${INSTRUCTION:-$GINSTRUCTION}} GINSTRUCTION_PERM=${GINSTRUCTION:-$GINSTRUCTION_PERM} INSTRUCTION= ||
 			  INSTRUCTION=${INSTRUCTION_OLD:-$INSTRUCTION};
 			}; xskip=1;
-			unset CKSUM_OLD MAX_PREV WCONTEXT MAIN_LOOP HIST_LOOP TOTAL_OLD \
+			unset MAX_PREV WCONTEXT MAIN_LOOP HIST_LOOP TOTAL_OLD \
 			  REPLY_CMD_DUMP RESUBW REPLY_CMD TRAP_WEDIT TRAP_EDIT BAD_RES EDIT PREPEND SKIP_SH_HIST \
 			  PSKIP XSKIP WSKIP SKIP JUMP REGEN INT_RES MEDIA MEDIA_IND MEDIA_CMD_IND BLOCK_CMD;
 			;;
 		block*|blk*)
-			trap "trap 'exit' INT; printf \"\n[abort]\n\" >&2; return 0;" INT;
+			trap "trap 'exit 130' INT; printf \"\n[abort]\n\" >&2; return 0;" INT;
 
 			trim_lf "$*" "@(block|blk)$SPC"
 			set -- "$TRIM"
@@ -2777,7 +2889,7 @@ function cmdf
 				BLOCK_USR="$TRIM";
 			}; echo >&2;
 
-			trap "exit" INT;
+			trap 'exit 130' INT;
 			cmdmsgf 'User Block' "${BLOCK_USR:-unset}";
 			;;
 		effort*|budget*|think*)
@@ -2816,9 +2928,9 @@ function cmdf
 			;;
 		-H|H|history|hist)
 			_edf "$FILECHAT"
+			ckmarkf; du -h "$FILECHAT" >&2 2>/dev/null;
 			((REGEN)) && cmdmsgf 'Regenerate' "OFF"
-			REPLY_OLD= CKSUM_OLD= REGEN= TOTAL_OLD= MAX_PREV= xskip=1
-			#clear the baseline after editing or changing history
+			REPLY_OLD= REGEN= TOTAL_OLD= MAX_PREV= xskip=1
 			;;
 		-H[0-9\ ]*|H[0-9\ ]*|history[0-9\ ]*|hist[0-9\ ]*)
 			set -- "${*##@(-H|H|history|hist)*(\ )}";
@@ -2829,11 +2941,11 @@ function cmdf
 			[[ $* = ?(-)HHH* ]] && typeset OPTHH=3
 
 			#this trap may not work reliably but is better than nothing
-			trap "trap 'exit' INT; printf \"\n[abort]\n\" >&2; return 130;" INT;
+			trap "trap 'exit 130' INT; printf \"\n[abort]\n\" >&2; return 130;" INT;
 			Q_TYPE="\\n${Q_TYPE}" A_TYPE="\\n${A_TYPE}" \
-			  MOD= OLLAMA= TKN_PREV= MAX_PREV= set_histf;
+			  MOD= OLLAMA= TKN_PREV= MAX_PREV= OPTHH=${OPTHH:-1} set_histf;
 
-			trap "trap 'exit' INT; printf \"\n[abort]\n\" >&2;" INT;
+			trap "trap 'exit 130' INT; printf \"\n[abort]\n\" >&2;" INT;
 			var=$( trap 'exit 130;' INT; usr_logf "$(unescapef "$HIST")" )
 
 			if ((OPTMD))
@@ -2844,7 +2956,7 @@ function cmdf
 
 			((OPTCLIP)) && ${CLIP_CMD:-false} <<<"$var" && echo 'Clipboard set!' >&2
 
-			trap "exit" INT;
+			trap 'exit 130' INT;
 			;;
 		-PP*\|*|PP*\|*|[/!]PP*)
 			cmdf -HHH 2>&1 | less >&2;
@@ -2971,8 +3083,8 @@ function cmdf
 			trim_lrf "$TRIM" "$SPC";
 			set -- "$TRIM";
 
-			trap "trap '-' RETURN; trap 'exit' INT;" RETURN;
-			trap "trap '-' RETURN; trap 'exit' INT; printf \"\n[abort]\n\" >&2; return 0" INT;
+			trap "trap '-' RETURN; trap 'exit 130' INT;" RETURN;
+			trap "trap '-' RETURN; trap 'exit 130' INT; printf \"\n[abort]\n\" >&2; return 0" INT;
 
 			case "$*" in
 			*youtube.com/watch*|*youtube.com/live*|*youtube.com/shorts*|*youtu.be/*)
@@ -3019,20 +3131,21 @@ function cmdf
 				if ((${#1}))
 				then 	var=$(set_browsercmdf);
 					((OPTV)) || _printbf "${var%% *}";
+					printf -v urlq '%q' "${1// /%20}" || urlq=$(printf '%q' "${1// /%20}");
 
 					case "$var" in
 					  google-chrome*|chromium*|ungoogled-chromium*|brave*)  #html filter hack
-					    cmdf /sh${append:+:} "${var} \"${1// /%20}\" | $(BROWSER= set_browsercmdf)";
+					    cmdf /sh${append:+:} "${var} ${urlq} | $(BROWSER= set_browsercmdf)";
 					    ;;
 					  *)
-					    BROWSER_FIX=1 cmdf /sh${append:+:} "${var}" "\"${1// /%20}\"";
+					    BROWSER_FIX=1 cmdf /sh${append:+:} "${var}" "${urlq}";
 					    ;;
 					esac;
 
 					if ((RET==190))  #curl hack on dump fail
 					then 	var=$(BROWSER=curl set_browsercmdf);
 						((OPTV)) || _printbf "${var%% *}";
-						cmdf /sh${append:+:} "${var}" "\"${1// /%20}\" | $(BROWSER= set_browsercmdf)";
+						cmdf /sh${append:+:} "${var} ${urlq} | $(BROWSER= set_browsercmdf)";
 					fi
 					#w3m -o accept_encoding=identity URL
 					#https://gist.github.com/lidgnulinux/8b5365a870ad81caf35fc8537c614d5c
@@ -3043,7 +3156,7 @@ function cmdf
 			esac;
 
 			trap "-" RETURN;
-			trap "exit" INT;
+			trap 'exit 130' INT;
 			;;
 		media*|img*|audio*|aud*)
 			trim_lrf "$*" "@(media|img|audio|aud)*([$IFS:])" "*([$IFS])";
@@ -3173,7 +3286,7 @@ function cmdf
 		time|date|time\ *|date\ *)
 			trim_lf "$*" "@(time|date)*([$' \t'])"
 			set -- "$TRIM";
-			CMD_ENV=201 OPTX= cmdf /sh date;
+			CMD_ENV=201 OPTX= PSKIP= cmdf /sh date;
 			REPLY=${REPLY}$'\n\n'${*} EDIT=1 SKIP=1;
 			return;
 			;;
@@ -3400,13 +3513,13 @@ function cmdf
 			((GOOGLEAI)) && hurl='google-url' hurlv=${GOOGLE_BASE_URL}${ENDPOINTS[EPN]};
 			((ANTHROPICAI)) && hurl='anthropic-url' hurlv=${ANTHROPIC_BASE_URL}${ENDPOINTS[EPN]};
 
+			((${#BLOCK_USR})) && blku="user-json ${BLOCK_USR:+set}";
+
 			set_optsf  2>/dev/null
 			stop=${OPTSTOP#*:} stop=${stop%%,} stop=${stop:-\"unset\"}
 			{ 	is_visionf "$MOD" || is_amodelf "$MOD" ;} && modmodal=' / multimodal'
 			((MTURN+OPTRESUME)) &&
 			OPTC= OLLAMA= GOOGLEAI= OPTHH=1 EPN=0 set_histf >/dev/null;
-
-			((${#BLOCK_USR})) && blku="user-json ${BLOCK_USR:+set}";
 
 			if ((EPN==6||EPN==12))
 			then 	rseq='unavailable'
@@ -3419,7 +3532,8 @@ function cmdf
 			fi
 
 			printf "${NC}${BWHITE}%-13s:${NC} %-5s\\n" \
-			$hurl          $hurlv \
+			process-pid   "$$" \
+			${hurl}       ${hurlv//[$IFS]/_} \
 			api-path      "${BASE_URL}${ENDPOINTS[EPN]}" \
 			model-name    "${MOD:-?}${modmodal}${REASON_EFFORT:+ / $REASON_EFFORT}${VERBOSITY:+ / $VERBOSITY}" \
 			model-cap     "${MODMAX:-?}" \
@@ -3447,7 +3561,7 @@ function cmdf
 			restart-seq   "${rseq}" \
 			start-seq     "${sseq}" \
 			stop-seqs     "${stop}" \
-			$blku \
+			${blku} \
 			history-file  "${FILECHAT/"$HOME"/"~"}"  >&2;
 			);
 			;;
@@ -3463,9 +3577,9 @@ function cmdf
 			fi
 			;;
 		-F|conf)
-			trap 'trap "exit" INT' INT;
+			trap 'trap "exit 130" INT' INT;
 			set_conff "$@";
-			trap "exit" INT;
+			trap 'exit 130' INT;
 			set_optsf;
 			;;
 		-u|multi|multiline|-uu*(u)|[/!]multi|[/!]multiline)
@@ -3492,10 +3606,7 @@ function cmdf
 			trim_lf "$1" "@(cat|file)*(:)";
 			trim_lrf "$TRIM" "$SPC";
 			filein="$TRIM";
-			if [[ $filein = *\\* ]]
-			then 	filein=${filein//\\};
-			else 	fileinq=$(printf '%q' "${filein}");
-			fi  #paths with spaces must be backslash-escaped
+			[[ -f $filein || $filein != *\\* ]] || filein=${filein//\\};
 
 			if is_imagef "$filein" || is_audiof "$filein"
 			then 	cmdf /media "${filein}";
@@ -3506,6 +3617,7 @@ function cmdf
 			elif _is_linkf "$filein"
 			then 	cmdf /url${append:+:} "${filein}";
 			else
+				printf -v fileinq '%q' "$filein" || fileinq=$(printf '%q' "${filein}");
 				case "$*" in
 					cat:*[!$IFS]*)
 						cmdf /sh: "cat ${fileinq:-$filein}";;
@@ -3595,9 +3707,12 @@ function cmdf
 			[[ -n $* ]] || set --; xskip=1;
 			while :
 			do 	trap 'trap "-" INT' INT;  #disable trap for one <CTRL-C>#
-				var=$(trap "-" INT; bash --norc --noprofile ${@:+-c} "${@}" </dev/tty | tee >(cat >&2) );
+				var=$(trap "-" INT;
+				BASH_ENV= bash --norc --noprofile ${@:+-c} "${@}" </dev/tty |
+				if ((NO_SH_ECHO)); then cat; else tee >(cat >&2); fi);
+
 				RET=$?; ((RET)) && _warmsgf "ret code:" "$RET";
-				trap "exit" INT;
+				trap 'exit 130' INT;
 
 				((BROWSER_FIX)) &&
 				if ((!${#var})) ||  #w3m bug
@@ -3614,8 +3729,12 @@ function cmdf
 
 		for ((m=1;m<2;++m))
 		do
-				_sysmsgf 'Edit buffer?' '[N]o, [y]es, te[x]t editor, [s]hell, [r]edo, [d]iscard, or [/]cmd ' ''
-				((OPTV>2||OPTEXIT>1||CMD_ENV==201)) && { 	printf '%s\n' 'n' >&2; break 2 ;}
+				_sysmsgf 'Edit buffer?' '[N]o, [y]es, te[x]t_ed, [s]hell, [r]edo, [d]iscard, [/]cmd, [?] ' ''
+				if ((OPTV>2||OPTEXIT>1||CMD_ENV==201))
+				then 	((CHAT_ENV && CMD_ENV!=201)) && SKIP=1 PSKIP=1;
+					ans="n"; printf '%s\n' 'n' >&2;
+					break 2;
+				fi
 
 				ans="$(NO_CLR=1 read_charf)";
 				case "$ans" in
@@ -3640,12 +3759,24 @@ function cmdf
 						SKIP_SH_HIST=; typeset SKIP_SH_HIST=1;
 						SKIP=1 EDIT=1 RET=198 REPLY_CMD_DUMP=;
 						((OPTX)) || OPTX=2; break 2;; #yes, text editor
+					[Hh?\;:]) printf "\n${BWHITE}--- %s ---${NC}\n" "Shell Buffer" >&2;
+						printf "  ${BWHITE}%-14s${NC} %s\n" \
+							"[N]o"      "Use stdout as-is" \
+							"[y]es"     "Edit stdout in readline" \
+							"te[x]t_ed" "Edit stdout in \$EDITOR" \
+							"[s]hell"   "Re-enter / run shell cmd" \
+							"[r]edo"    "Re-run previous shell cmd" \
+							"[d]iscard" "Discard buffer and abort" \
+							"[/]cmd"    "Run chat command" \
+							"[Q]"       "Quit script" >&2;
+						echo >&2;
+						m=0; continue 1;;
 					[NnOo]|[!Ss]|'') 	SKIP=1 PSKIP=1; break 2;;  #no need to edit
 				esac;
 		done;
 				set --;
 			done;
-			_clr_lineupf $((12+1+66));  #!#
+			_clr_lineupf $((12+1+64+${#ans}));  #!#
 
 			#((append)) && [[ ${REPLY:0:32} != [/!:]* ]] && REPLY=:$REPLY;
 			((append)) && ((RET!=200 && ${#REPLY})) && REPLY=": $REPLY";
@@ -3682,7 +3813,7 @@ function cmdf
 			trim_lf "$*" "photo$SPC";
 			set -- "$TRIM";
 
-			trap "trap 'exit' INT; printf \"\n[abort]\n\" >&2;" INT;
+			trap "trap 'exit 130' INT; printf \"\n[abort]\n\" >&2;" INT;
 
 			if [[ -n $TERMUX_VERSION ]]
 			then
@@ -3726,7 +3857,7 @@ function cmdf
 			else 	cmdf /pick "$*"; return;
 			fi;
 
-			trap 'exit' INT;
+			trap 'exit 130' INT;
 			SKIP=1 EDIT=1 xskip=1;
 			;;
 		[/!]photo*)
@@ -3735,7 +3866,7 @@ function cmdf
 		pick*|p*)
 			trim_lf "$*" "@(pick|p)$SPC";
 			set -- "$TRIM";
-			trap "trap 'exit' INT; echo >&2;" INT;
+			trap "trap 'exit 130' INT; echo >&2;" INT;
 
 			if [[ -d $1 ]]
 			then 	var=$(trap '-' INT; _file_pickf "$1");
@@ -3744,7 +3875,7 @@ function cmdf
 				((${#var})) && REPLY="${1}${1:+ }${var}";
 			fi && unset TIPS_DIALOG || _warmsgf 'Err:' 'Filepicker';
 
-			trap 'exit' INT;
+			trap 'exit 130' INT;
 			SKIP=1 EDIT=1 xskip=1;
 			;;
 		r|rr|''|[/!]|regen|[/!]regen|regenerate|[/!]regenerate|[$IFS])
@@ -3760,7 +3891,6 @@ function cmdf
 					else 	REPLY= cmdf /kill 2;
 					fi;
 					REPLY="${REPLY_OLD:-$REPLY}";
-					CKSUM_OLD=;
 				fi;
 			fi
 			TOTAL_OLD= MAX_PREV=;
@@ -3786,10 +3916,10 @@ function cmdf
 					du -h "$var" >&2 2>/dev/null;
 					[[ -n $TERMUX_VERSION ]] && set_termuxpulsef;
 					(trap '-' INT; ${PLAY_CMD} "$var" >&2) & pid=$! PIDS+=($!);
-					trap "trap 'exit' INT; kill -- $pid 2>/dev/null;" INT;
+					trap "trap 'exit 130' INT; kill -- $pid 2>/dev/null;" INT;
 					wait $pid;
 				done;
-				trap 'exit' INT;
+				trap 'exit 130' INT;
 			else 	_warmsgf 'Err:' 'No TTS audio file to play'
 			fi
 			;;
@@ -3820,8 +3950,8 @@ function cmdf
 			trim_lf "$*" "@([/!]g|g|[/!]g[g:]|g[g:]|[/!]g[or]o[gu][ln][ed]|g[or]o[gu][ln][ed])?(:)$SPC";
 			set -- "$TRIM";
 
-			trap "trap '-' RETURN; trap 'exit' INT;" RETURN;
-			trap "trap '-' RETURN; trap 'exit' INT; printf \"\n[abort]\n\" >&2; return 0" INT;
+			trap "trap '-' RETURN; trap 'exit 130' INT;" RETURN;
+			trap "trap '-' RETURN; trap 'exit 130' INT; printf \"\n[abort]\n\" >&2; return 0" INT;
 
 			case "${args[*]:-$*}" in
 			  [/!]*|gg*)
@@ -3845,7 +3975,7 @@ function cmdf
 			    	engine=deepseek;
 
 			    elif ((ANTHROPICAI)) && case "${MOD##*[/]}" in
-			    	claude*-[4-9]*|claude-opus-[4-9]*|claude-sonnet-[4-9]*|claude*-[4-9]*-sonnet*|claude-3[.-]7*|claude-3-5-sonnet-latest|claude-3-5-haiku-latest) :;;
+			    	claude*-[4-9]*|claude-opus-[4-9]*|claude-sonnet-[4-9]*|claude*-[4-9]*-sonnet*|claude-3[.-]7*|claude-3-5-sonnet-latest|claude-3-5-haiku-latest|claude*-[Mm]ythos*|claude*-[Ff]able*) :;;
 			    	*) ! :;;
 			    	esac;
 			    then  ok=1;
@@ -4063,7 +4193,7 @@ function cmdf
 			((RET)) || REPLY="${REPLY}"${REPLY:+$'\n\n'}"${*}";
 
 			trap "-" RETURN;
-			trap "exit" INT;
+			trap "exit 130" INT;
 			return 0;
 			;;
 		q|quit|exit|bye)
@@ -4152,7 +4282,7 @@ function cmdf
 						if ((m))  #duplicate-letter command fail
 						then
 							#try single-letter command
-							((OPTV>1)) || _clr_lineupf $((12+1+2+${#buff}));  #!#
+							((OPTV>1)) || _clr_lineupf $((11+1+3+2+${#buff}));  #!#
 							buff="${argv[0]:0:1}${argv[0]:n:1}";
 							cmdmsgf "Command Run" "\`${buff}\`";  #!#
 							CMD_ENV=211 cmdf "${buff}" && m=;
@@ -4160,7 +4290,7 @@ function cmdf
 						fi ||
 						if ((n<2))
 						then
-							((OPTV>1)) || _clr_lineupf $((12+1+2+${#buff}));  #!#
+							((OPTV>1)) || _clr_lineupf $((11+1+3+2+${#buff}));  #!#
 							return 181;
 						else
 							_warmsgf "Command:" "Fail  -- \`${buff}\`";
@@ -4233,10 +4363,20 @@ function _onoff
 #check if buffer file is open and set another one
 function set_filetxtf
 {
-	typeset n;
-	while [[ $(ps -ax -ww -o command= || ps a) = *"${VISUAL:-${EDITOR:-vim}}"[\ ]"$FILETXT"* ]] && ((n<32))
-	do 	((++n)); FILETXT="${FILETXT%%*([0-9]).${FILETXT##*.}}${n}.${FILETXT##*.}";
+	typeset procs base ext var n;
+	var=${FILETXT} ext=${FILETXT##*.} base=${FILETXT_DEF%.*};
+	base=${base%%.@($$|[0-9][0-9]|[0-9])};  #strip previous index
+	[[ ${FILETXT} = "${base}.$$".* ]] && base="${base}.$$";
+
+	procs=$(ps -ax -ww -o command= || ps a) || return 1;
+	while [[ "${procs}"$'\n' = *"${VISUAL:-${EDITOR:-vim}} $var"[$' \t\n']* ]] ||
+		{ 	((n)) && [[ -e $var || -L $var ]] ;}
+	do 	((n<32)) || { 	! _warmsgf 'Err:' 'No free editor buffer'; return 1 ;}
+		((++n)); var="${base}.${n}.${ext}";
 	done;
+
+	((!n)) || (set -C; : >"$var") || return 1;
+	FILETXT="${var:-$FILETXT}";
 }
 
 #main plain text editor
@@ -4265,7 +4405,7 @@ function edf
 
 	if ((CHAT_ENV)) && ((MTURN+OPTRESUME))  #G#
 	then 	MAIN_LOOP=1 Q_TYPE="\\n${Q_TYPE}" A_TYPE="\\n${A_TYPE}" MOD= \
-		  OLLAMA= TKN_PREV= MAX_PREV= set_histf  #"${rest}${*}"
+		  OLLAMA= TKN_PREV= MAX_PREV= OPTHH=1 set_histf  #"${rest}${*}"
 	fi
 
 	instruction=${GINSTRUCTION:-${INSTRUCTION:-${ANTHROPICAI:+$INSTRUCTION_OLD}}};
@@ -4288,8 +4428,13 @@ function edf
 
 	set_filetxtf
 
+	#restore buffer across invocations
+	if [[ ! -s "$FILETXT" ]] && { [[ $* = @([Ll]ast|[Rr]etry) ]] || ((OPTE>1)) ;}
+	then 	cache_copyf "$FILETXT_DEF" "$FILETXT";
+	fi
+
 	((OPTCMPL)) || [[ ${pre:0:512} != *[!$IFS]* ]] || pre="${pre}"$'\n\n'"${ed_msg}"
-	if [[ $* = [Ll]ast ]]
+	if [[ $* = @([Ll]ast|[Rr]etry) ]]
 	then 	set --; OPTE= pre= ;
 	elif ((OPTE>1))  #options -eex edit last buffer
 	then 	printf "%s\\n" "${1:+${NL}${NL}}${*}" >> "$FILETXT"; OPTE= pre= ;  #dont clear buffer
@@ -4299,6 +4444,7 @@ function edf
 	_edf "$FILETXT"
 
 	while [[ -f $FILETXT ]] && pos="$(<"$FILETXT")"
+		cache_copyf "$FILETXT" "$FILETXT_DEF";
 
 		if ((inst_edit)) && [[ "$pos" != "${pre}"* ]]
 		then 	inst_edit= ;  #instruction editing
@@ -4323,7 +4469,7 @@ function edf
 		    }
 		fi
 		[[ "$pos" != "${pre}"* ]]  #|| [[ "$pos" = *"${rest:-%#%#}" ]]
-	do 	_warmsgf "Bad edit:" "[E]dit, [r]edo, [c]ontinue, [a]bort, or [/]cmd? " ''
+	do 	_warmsgf "Bad edit:" "[E]dit, [r]edo, [c]ontinue, [a]bort, [/]cmd, [?] " ''
 		reply=$(read_charf)
 		case "$reply" in
 			[-/!])  echo $'\ncommand:' >&2;
@@ -4333,6 +4479,15 @@ function edf
 			[aq]) echo '[abort]' >&2; return 201;;  #abort
 			[CcNn]) break;;      #continue
 			[Rr])  return 200;;  #redo
+			[Hh?\;:]) printf "\n${BWHITE}--- %s ---${NC}\n" "Bad Edit" >&2;
+				printf "  ${BWHITE}%-14s${NC} %s\n" \
+					"[E]dit"     "Re-open buffer in \$EDITOR" \
+					"[r]edo"     "Discard edits, restart prompter" \
+					"[c]ontinue" "Accept modified preamble/buffer" \
+					"[a]bort"    "Abort edit loop" \
+					"[/]cmd"     "Run chat command, then edit" \
+					"[Q]"        "Quit script" >&2;
+				echo >&2;;
 			[Ee]|$'\e'|*) REPLY_CMD_DUMP= REPLY_CMD=;
 				_edf "$FILETXT";;  #edit
 		esac
@@ -4349,6 +4504,7 @@ function edf
 	pos="${sub}${pos:$((${#pre}+${ind}))}"
 
 	printf "%s\\n" "$pos" > "$FILETXT"
+	cache_copyf "$FILETXT" "$FILETXT_DEF";
 
 	if ((CHAT_ENV)) && cmdf "$pos"
 	then 	((JUMP+REGEN+SKIP+EDIT)) || REPLY=;  #O#
@@ -4454,8 +4610,9 @@ function fmt_ccf
 		if { ((ANTHROPICAI)) || is_anthropic_openrouterf ;} &&
 			((ANTHROPICAI_CACHE_CONTROL_DISABLE<=0))
 		then  #claude prompt caching control
-			printf '{"role": "%s", "content": [{"type": "text", "text": "%s", "cache_control": {"type": "ephemeral"} }]}\n' "${2:-user}" "$1";
+			printf '{"role": "%s", "content": [{"type": "text", "text": "%s", "cache_control": {"type": "ephemeral"%s} }]}\n' "${2:-user}" "$1" "${ANTHROPICAI_CACHE_CONTROL_TTL:+, \"ttl\": \"${ANTHROPICAI_CACHE_CONTROL_TTL:-5m}\"}";
 			#minimum cacheable prompt length: 4096 tokens for Claude Opus 4.5 else 1024-2048 tokens
+			#https://platform.claude.com/docs/en/build-with-claude/prompt-caching#ttl-support
 		else
 			printf '{"role": "%s", "content": "%s"}\n' "${2:-user}" "$1";
 		fi
@@ -5188,7 +5345,7 @@ function set_optsf
 		;;
 		#try to catch reasoning models
 		claude-opus-[4-9]*|claude-haiku-[4-9]*|claude-sonnet-[4-9]*|\
-		claude-[3-9][.-][7-9]*|claude-[4-9]*|claude*-[4-9]*)
+		claude-[3-9][.-][7-9]*|claude-[4-9]*|claude*-[4-9]*|claude*-[Mm]ythos*|claude*-[Ff]able*)
 
 			((MOD_THINK)) || {
 			if is_claude_new_thinkingf "$model"
@@ -5321,6 +5478,11 @@ function set_optsf
 		;;
 	esac
 
+	# Current Grok text models reject stop.
+	if ((XAI)) || [[ $model = *grok* ]]
+	then 	OPTSTOP=; STOPS=(); STOPS_OLD=();
+	fi
+
 	# Which parameters are supported in reasoning models?  #table 3
 	#            | temp | freq_p | pres_p | stops | instruct | note
 	# OpenAI     |  n   | (n)    | (n)    |  y    |   (y)    | stops: working on all;
@@ -5407,7 +5569,10 @@ function set_optsf
 	[[ "$OPTSEED" = *[!$IFS]* ]] || unset OPTSEED;
 	((${#OPTSEED} && !ANTHROPICAI)) && OPTSEED_OPT="\"${MISTRALAI:+random_}seed\": $OPTSEED," || unset OPTSEED_OPT;
 
-	((OPTN<2)) && unset OPTN_OPT || ((MISTRALAI+GROQAI+ANTHROPICAI)) || OPTN_OPT="\"n\": ${OPTN:-1},";
+	if ((OPTN<2)) || ((MISTRALAI+GROQAI+ANTHROPICAI+XAI)) || [[ $model = *grok* ]]
+	then 	unset OPTN_OPT;
+	else 	OPTN_OPT="\"n\": ${OPTN:-1},";
+	fi
 	[[ "$OPTT" = *[!$IFS]* ]] && OPTT_OPT="\"temperature\": ${OPTT:-0}," || unset OPTT_OPT;
 	[[ "$OPTA" = *[!$IFS]* ]] && OPTA_OPT="\"presence_penalty\": $OPTA," || unset OPTA_OPT;
 	[[ "$OPTAA" = *[!$IFS]* ]] && OPTAA_OPT="\"frequency_penalty\": $OPTAA," || unset OPTAA_OPT;
@@ -5423,8 +5588,27 @@ function set_optsf
 	else 	STREAM_OPT="\"stream\": false,"; unset STREAM;
 	fi
 	#((BREAK_SET && OPTRESUME)) && BREAK_SET=1 OPTRESUME=;  #inconsistent config
+
+	# xAI accepts guidelines only on Chat Completions and Responses.
+	# xAI currently supports only "decline"; omitted categories keep defaults.
+	if ((XAI_GUIDELINES_DISABLE<1)) && ((EPN==6||EPN==12)) &&
+		{ ((XAI)) || [[ $model = *grok* ]]; } && [[ $model != *multi-agent* ]]
+	then
+		XAI_GUIDELINES_OPT='"guidelines": [
+  { "type": "policy", "category": "violence", "behavior": "decline" },
+  { "type": "policy", "category": "nsfw", "behavior": "decline" },
+  { "type": "policy", "category": "profanity", "behavior": "decline" }
+],';
+	else 	unset XAI_GUIDELINES_OPT;
+	fi
+
 	((OPT_KEEPALIVE)) && OPT_KEEPALIVE_OPT="\"keep_alive\": $OPT_KEEPALIVE," || unset OPT_KEEPALIVE_OPT
 	((OPTV<1)) && unset OPTV  #IPC#
+
+	if ((ANTHROPICAI)) || is_anthropic_openrouterf
+	then 	unset OPTT_OPT OPTP_OPT OPTKK_OPT;  #api 2026-10-21: sampling params return 400
+		[[ ${ANTHROPICAI_CACHE_CONTROL_TTL-pass} != *[!$IFS]* ]] && unset ANTHROPICAI_CACHE_CONTROL_TTL;
+	fi
 
 	if ((${#STOPS[@]})) && [[ "${STOPS[*]}" != "${STOPS_OLD[*]:-%#}" ]]
 	then  #compile stop sequences  #def: <|endoftext|>
@@ -5477,6 +5661,7 @@ function optmax_resetf
 function exp_txturl
 {
 	typeset REPLY_CMD_DUMP REPLY_CMD REPLY RET WSKIP XSKIP PSKIP SKIP del var
+	typeset NO_SH_ECHO=1
 
 	if ((${#1})) && var=$(is_txturl "$1")  #C#
 	then
@@ -5504,16 +5689,29 @@ function record_confirmf
 {
 	typeset var
 	if ((OPTV<1)) && { 	((!WSKIP)) || [[ ! -t 1 ]] ;}
-	then 	printf "\\n${NC}${BWHITE}${ON_PURPLE}%s${NC}" ' * [e]dit_text,  [w]hisper_off * ' \
-							      ' * Press ENTER to START record * ' >&2;
-		var=$(read_charf)
-		case "$var" in
-			[Q]) 	return 202;;
-			[AaOoqWw]) 	return 196;;
-			[Ee]|$'\e') 	return 199;;
-			[/!-]) 	((${#REPLY})) || REPLY="$var";
- 					return 193;;
-		esac;
+	then 	while :
+		do 	printf "\\n${NC}${BWHITE}${ON_PURPLE}%s${NC}" \
+			' * [e]dit,  [w]hisper_off, [?] * ' \
+			' * Press ENTER to START record * ' >&2;
+			var=$(read_charf)
+			case "$var" in
+				[Q]) 	return 202;;
+				[AaOoqWw]) 	return 196;;
+				[Ee]|$'\e') 	return 199;;
+				[/!-]) 	((${#REPLY})) || REPLY="$var";
+ 						return 193;;
+				[Hh?\;:]) printf "\n${BWHITE}--- %s ---${NC}\n" "STT Record" >&2;
+					printf "  ${BWHITE}%-15s${NC} %s\n" \
+						"<Enter>"       "Start / stop mic recording" \
+						"[e]dit"        "Switch to text prompter" \
+						"[r]edo"        "Discard and re-record (while active)" \
+						"[w]hisper_off" "Disable STT voice mode" \
+						"[/]cmd"        "Run chat command (exits STT)" \
+						"[Q]"           "Quit script" >&2;
+					echo >&2; continue;;
+				*) 	break;;
+			esac;
+		done
 		_clr_lineupf 33; _clr_lineupf 33;  #!#
 	fi
 	printf "\\n${NC}${BWHITE}${ON_PURPLE}%s\\a${NC}\\n" ' * [e]dit, [r]edo, [w]hspr_off * ' >&2
@@ -5533,18 +5731,16 @@ function recordf
 		false) 	return 196;;
 	esac
 
-	#move out file before writing
-	[[ -s $1 ]] && mv -f -- "$1" "${1%.*}.2.${1##*.}";
-
 	[[ -n $TERMUX_VERSION ]] &&
 	if is_amodelf "$MOD"
 	then 	OPTV=2 set_termuxpulsef;
 		[[ "$REC_CMD" = *termux* ]] && _warmsgf 'Warning:' 'Audio-models require SoX or FFmpeg';
 	else 	set_termuxpulsef;
 	fi
+	[[ ! -e $1 ]] || rm -f -- "$1";
 
-	$REC_CMD "$1" >&2 & pid=$! PIDS+=($!);
-	trap "trap 'exit' INT; ret=199;" INT;
+	execf $REC_CMD "$1" >&2 & pid=$! PIDS+=($!);
+	trap "trap 'exit 130' INT; ret=199;" INT;
 
 	#see record_confirmf()
 	case "$(read_charrecf "$@")" in
@@ -5555,7 +5751,7 @@ function recordf
 		[Ee]|$'\e') ret=199  #text edit (single-shot)
 			;;
 		[RrSs]) rec_killf $pid $termux;  #redo, quit
-			trap 'exit' INT;
+			trap 'exit 130' INT;
 			wait $pid;
 			OPTV=4 WSKIP= record_confirmf;
 			recordf "$@"; return;
@@ -5563,7 +5759,7 @@ function recordf
 	esac
 
 	rec_killf $pid $termux;
-       	trap 'exit' INT;
+       	trap 'exit 130' INT;
 	wait $pid
 	[[ -n $TERMUX_VERSION ]] && sleep 0.6;  #termux on slow-cpu bug workaround
 
@@ -5644,7 +5840,7 @@ silenceremove=start_periods=${start_periods}:start_threshold=${threshold}:start_
 areverse,asetpts=PTS-STARTPTS,\
 silenceremove=start_periods=${start_periods}:start_threshold=${threshold}:start_silence=${start_silence}:detection=peak \
 	"${out}" >/dev/null 2>&1 &&
-	mv -f "${out}" "${1}";
+	mv -f -- "${out}" "${1}";
 }
 #https://ffmpeg.org/ffmpeg-filters.html#toc-Examples-23
 #https://lists.ffmpeg.org/pipermail/ffmpeg-user/2021-August/053415.html
@@ -5708,15 +5904,21 @@ function whisperf
 		read_charf -t 2 >/dev/null 2>&1;;
 	esac;
 
-	if { 	((!$#)) || [[ ! -e $1 && ! -e ${@:${#}} ]] ;} && ((!CHAT_ENV))
+	#restore cached input for resubmission when needed
+	((RESUBW)) && [[ ! -s "$FILEINW" ]] &&
+		cache_copyf "$FILEINW_DEF" "$FILEINW";
+
+	((CHAT_ENV)) ||
+	if ((!$#)) || [[ ! -e $1 && ! -e ${@:${#}} ]]
 	then 	printf "${PURPLE}%s ${NC}" 'Record mic input? [Y/n]' >&2
 		[[ -t 1 ]] && var=$(read_charf) || echo >&2
 		case "$var" in
 			[Q]) 	return 202;;  #exit
 			[AaNnq]|$'\e') 	:;;
 			*) 	((CHAT_ENV)) || sysmsgf 'Rec Cmd:' "\"${REC_CMD%% *}\"";
-				OPTV=4 record_confirmf || return
-				WSKIP=1 recordf "$FILEINW"
+				OPTV=4 record_confirmf || return $?;
+				WSKIP=1 recordf "$FILEINW" || return $?;
+				cache_copyf "$FILEINW" "$FILEINW_DEF"; #
 				set -- "$FILEINW" "$@"; rec=1;;
 		esac
 	fi
@@ -5775,8 +5977,6 @@ function whisperf
 		fi
 	fi
 
-	[[ -s $FILE ]] && mv -f -- "$FILE" "${FILE%.*}.2.${FILE##*.}";
-
 	#response_format (timestamps)
 	if ((OPTW>1 || OPTWW>1)) && ((!CHAT_ENV))
 	then
@@ -5804,9 +6004,9 @@ function whisperf
 		|| jq -r ".text//.${granule}//empty" "$FILE" || ! _warmsgf 'Err' ;}
 
 	fi & pid=$! PIDS+=($!);
-	trap "trap 'exit' INT; kill -- $pid 2>/dev/null; BAD_RES=1" INT;
+	trap "trap 'exit 130' INT; kill -- $pid 2>/dev/null; BAD_RES=1" INT;
 
-	wait $pid; trap 'exit' INT; wait $pid &&  #check exit code
+	wait $pid; trap 'exit 130' INT; wait $pid &&  #check exit code
 	if WHISPER_OUT=$(jq -r "def scale: ${scale}; ${JQDATE} if .${granule}s then (.${granule}s[] | \"[\(.start|seconds_to_time_string)]\" + (.text//.${granule}//empty)) // (.text//.${granule}//empty) else (.text//.${granule}//empty) end" "$FILE" 2>/dev/null) &&
 		((${#WHISPER_OUT}))
 	then
@@ -5849,10 +6049,23 @@ def seconds_to_time_string:
 #https://rosettacode.org/wiki/Convert_seconds_to_compound_duration#jq
 #https://stackoverflow.com/questions/64957982/how-to-pad-numbers-with-jq
 
+
+#exec external commands to keep the worker PID
+#call shell functions and builtins normally
+#note: must be run in a forked shell!
+function execf
+{
+	if [[ $(type -t -- "${1}" 2>/dev/null) = file ]]
+	then 	exec -- "${@}";
+	else 	"${@}";
+	fi
+}
+
 #request tts prompt
+#note: must be run in a forked shell!
 function prompt_ttsf
 {
-	curl -N -Ss ${FAIL} -L "${BASE_URL}${ENDPOINTS[EPN]}" \
+	exec curl -N -Ss ${FAIL} -L "${BASE_URL}${ENDPOINTS[EPN]}" \
 		-X POST \
 		-H "Authorization: Bearer $OPENAI_API_KEY" \
 		-H 'Content-Type: application/json' \
@@ -5864,7 +6077,7 @@ function prompt_ttsf
 #speech synthesis (tts)
 function _ttsf
 {
-	typeset FOUT VOICEZ SPEEDZ fname input input_orig max ret pid var secs ok n m i
+	typeset FOUT VOICEZ SPEEDZ fname input input_orig max adj ret curl_pid tts_err pid var secs ok n m i
 	typeset -a SPIN_CHARS=("${SPIN_CHARS8[@]}");
 	typeset EPN=10;
 	if is_tts_groqf
@@ -5898,7 +6111,6 @@ function _ttsf
 	esac;
 	((OPTZ_MAX)) && max=$OPTZ_MAX;
 
-	[[ $FOUT = "-" ]] || FOUT=$(set_fnamef "${FILEOUT_TTS%.*}.${OPTZ_FMT}");
 	((${#} >1)) && set -- "$*";
 
 	if ((!CHAT_ENV))
@@ -5910,20 +6122,30 @@ function _ttsf
 
 	if ((${#1}>max))
 	then 	_warmsgf 'Warning:' "TTS input ${#1} chars / max ${max:-err} chars"  #max ~5 minutes
-		i=1 FOUT=${FOUT%.*}-${i}.${OPTZ_FMT};
+		i=1;
 	fi  #https://help.openai.com/en/articles/8555505-tts-api
 	REPLAY_FILES=();
 
 	input_orig=${1};
-	while input=${1:0: max}; set -- "${1: max}"; [[ ${input:0:320} = *[!$IFS]* ]]
+	while adj=0;
+		while ((max+adj>0)) && [[ ${1:max+adj-1:1} = \\ ]]
+		do 	((--adj));  #avoid JSON escaping splits:
+		done; ((adj%=2));
+		input=${1:0: max+adj};
+		set -- "${1: max+adj}";
+		[[ ${input:0:320} = *[!$IFS]* ]]
 	do
 		ret=0;
+		[[ $FOUT = "-" ]] ||
+		FOUT=$(set_fnamef "${FILEOUT_TTS%.*}${i:+-$i}.${OPTZ_FMT}") ||
+		{ 	_warmsgf 'Err:' "Cannot create TTS output file -- ${FILEOUT_TTS/"$HOME"/"~"}"; return 1 ;}
+
 		if ((!CHAT_ENV))
 		then 	((${#input}>COLUMNS)) && var=${input: ${#input}-COLUMNS} || var=${input};
 			var=${var//\\\\[nt]/ };
 			echo >&2; _sysmsgf 'File Out:' "${FOUT/"$HOME"/"~"}";
 			sysmsgf 'Text Prompt:' "${var:0: COLUMNS-17}$([[ -n ${input: COLUMNS-17} ]] && echo ...)";
-		fi; REPLAY_FILES=("${REPLAY_FILES[@]}" "$FOUT"); var= ;
+		fi; var= ;
 
 		BLOCK="{
 $( ((${#INSTRUCTION_SPEECH})) && echo "\"instructions\": \"$(escapef "${INSTRUCTION_SPEECH}")\"," )
@@ -5935,13 +6157,15 @@ $( ((${#INSTRUCTION_SPEECH})) && echo "\"instructions\": \"$(escapef "${INSTRUCT
 		((OPTVV)) && _warmsgf "TTS:" "Model: ${MOD_SPEECH:-unset}, Voice: ${VOICEZ:-unset}, Speed: ${SPEEDZ:-unset}, Block: ${BLOCK}"
 		_sysmsgf 'TTS:' '<ctr-c> [k]ill, <enter> play ' '';  #!#
 
-		(trap '-' INT; prompt_ttsf) & pid=$! secs=$SECONDS;
-		trap "trap 'exit' INT; kill -- $pid 2>/dev/null; return;" INT;
+		(trap '-' INT; prompt_ttsf) & pid=$! curl_pid=$! secs=$SECONDS; PIDS+=($!);
+		trap "trap 'exit 130' INT; kill -TERM -- $pid 2>/dev/null; [[ \$FOUT = - || -s \$FOUT ]] || rm -f -- \"\$FOUT\"; return 130;" INT;
+
 		while _spinf; ok=
 			kill -0 -- $pid  >/dev/null 2>&1 || ! echo >&2
 		do 	var=$(
 			  if ((OPTV>0)) && ((!${#TERMUX_VERSION}))
 			  then
+			    printf '%s' 'p';
 			    printf '%s\n' 'p' >&2;
 			  else
 			    NO_CLR=1 read_charf -t 0.3;
@@ -5956,13 +6180,17 @@ $( ((${#INSTRUCTION_SPEECH})) && echo "\"instructions\": \"$(escapef "${INSTRUCT
 					done; n=;  #delay until unique file creation
 					break 1;;
 				[CcEeKkQqSs/!-]|$'\e')  ok=1 ret=130;
-					kill -s INT -- $pid 2>/dev/null;
+					kill -TERM -- $pid 2>/dev/null;
 					break 1;;
 			esac
-		done </dev/tty; _clr_lineupf $((4+1+29+${#var}));  #!#
+		done </dev/tty; _clr_lineupf $((4+1+29+${#var})); var= ;  #!#
 
-		((ok)) || wait $pid || ((ret+=$?));
-		trap 'exit' INT;
+		if ((!ret)) && { ((!ok || (OPTV && !CHAT_ENV) )) ||
+			[[ $PLAY_CMD = false || $FOUT = "-" || ! -s $FOUT ]] ;}
+		then 	wait $pid || ret=$?; curl_pid= ;
+		fi
+		trap 'exit 130' INT;
+		((ret>128)) && { [[ $FOUT = "-" || -s $FOUT ]] || rm -f -- "$FOUT"; return $ret ;}  #handle cancel asap
 
 		#json response is an err
 		[[ $FOUT != "-" ]] && jq . "$FOUT" >&2 2>/dev/null && ((ret+=1));
@@ -5970,27 +6198,33 @@ $( ((${#INSTRUCTION_SPEECH})) && echo "\"instructions\": \"$(escapef "${INSTRUCT
 		case $ret in
 			1[2-9][0-9]|2[0-5][0-9]) break 1;;
 			[1-9]|[1-9][0-9])
+				#err json, new file claimed next
+				[[ $FOUT = "-" || ! -e $FOUT ]] || rm -f -- "$FOUT";
 				_warmsgf $'\rerr:' 'tts response';
-				printf 'Retry request? Y/n ' >&2;
+				printf 'Retry request? Y/n/a ' >&2;
 				case "$(read_charf)" in
 					[Q]) 	return 202;;
-					[AaNnQq]) break 1;;  #no
+					[Nn])	tts_err=$ret; input_orig=$1;
+						[[ -z $i ]] || ((++i));
+						continue;;  #skip this chunk
+					[Aaq])	break 1;;  #no to all remaining chunks
 					*) 	set -- "$input_orig";
 						continue;;
 				esac;;
 		esac
-		input_orig=${input_orig: max}
+		input_orig=${input_orig: max+adj}
 
 	[[ $FOUT = "-"* ]] || [[ ! -e $FOUT ]] || {
 		du -h "$FOUT" >&2 2>/dev/null || _sysmsgf 'TTS File:' "$FOUT";
-		((OPTV && !CHAT_ENV)) || [[ ! -s $FOUT ]] || {
+		REPLAY_FILES=("${REPLAY_FILES[@]}" "$FOUT");  #Z#
+
+		((OPTV && !CHAT_ENV)) || [[ $PLAY_CMD = false || ! -s $FOUT ]] || {
 			((CHAT_ENV)) || sysmsgf 'Play Cmd:' "\"${PLAY_CMD}\"";
-			case "$PLAY_CMD" in false) 	return $ret;; esac;
 		while
 			[[ -n $TERMUX_VERSION ]] && set_termuxpulsef;
-			(trap '-' INT; ${PLAY_CMD} "$FOUT" >&2) & pid=$! PIDS+=($!);
+			(trap '-' INT; execf ${PLAY_CMD} "$FOUT" >&2) & pid=$! PIDS+=($!);
 		do
-			trap "trap 'exit' INT; kill -- $pid 2>/dev/null; case \"\$PLAY_CMD\" in *termux-media-player*) termux-media-player stop;; esac;" INT;
+			trap "trap 'exit 130' INT; kill -TERM -- $curl_pid $pid 2>/dev/null; case \"\$PLAY_CMD\" in *termux-media-player*) termux-media-player stop;; esac;" INT;
 			wait $pid;
 			case $? in
 				0) 	case "$PLAY_CMD" in *termux-media-player*) while sleep 1 ;[[ $(termux-media-player info 2>/dev/null) = *[Pp]laying* ]] ;do : ;done;; esac;  #termux fix
@@ -5999,7 +6233,20 @@ $( ((${#INSTRUCTION_SPEECH})) && echo "\"instructions\": \"$(escapef "${INSTRUCT
 				*) 	wait $pid;
 					var=8;;  #8+1 secs
 			esac;
-			trap 'exit' INT;
+			if [[ -n $curl_pid ]]
+			then 	wait "$curl_pid" || ret=$?;
+				curl_pid= ;
+			fi
+			trap 'exit 130' INT;
+
+			if ((ret))
+			then 	_warmsgf 'Err:' "TTS transfer -- code $ret";
+				((ret>128)) && return "$ret";  #keep cancellation
+				tts_err=$ret ret=0;
+				break;
+			#else 	REPLAY_FILES=("${REPLAY_FILES[@]}" "$FOUT");  #Z#
+			fi
+
 			echo >&2; _warmsgf 'Replay?' 'N/y/[w]ait ' '';  #!# #F#
 			for ((n=var;n>-1;n--))
 			do 	printf '%s\b' "$n" >&2
@@ -6014,15 +6261,15 @@ $( ((${#INSTRUCTION_SPEECH})) && echo "\"instructions\": \"$(escapef "${INSTRUCT
 						break;;
 					esac;
 				fi; ((n)) || echo >&2;
-			done; _clr_lineupf 19;  #!#
+			done; _clr_lineupf $((7+1+11));  #!#
 			break;
 		done
 		}
-		((++i)); FOUT=${FOUT%-*}-${i}.${OPTZ_FMT};
+		[[ -z $i ]] || ((++i));
 		((${#1})) && ((!ret)) || break 1;
 	}
 	done;
-	return $ret
+	return $((ret ? ret : tts_err));
 }
 function ttsf
 {
@@ -6328,10 +6575,14 @@ function custom_prf
 	#set source prompt file
 	if [[ -f $name ]]
 	then 	file="$name"
+	elif [[ $name != */* && $name = *.[Mm][Dd] && -f ${CACHEDIR%/}/$name ]]
+	then 	file="${CACHEDIR%/}/$name";  #cache-relative name such as .notes.md
 	elif [[ $name = */* ]] ||
 		! file=$(
-		  SESSION_LIST=$list SGLOB='[Pp][Rr]' EXT='pr' \
-		  session_globf "$name")
+		  GLOBIGNORE="${FILETXT_DEF##*/}" GLOBIGNORE="${GLOBIGNORE%.*}*.${GLOBIGNORE##*.}";
+		  SGLOB='[Pp][Rr]';
+		  ((list)) && SGLOB='[PpMm][RrDd]';
+		  SESSION_LIST=$list EXT='pr' session_globf "$name")
 	then
 		case "$file" in [Aa]bort|[Cc]ancel|[Ee]xit|[Qq]uit|[$'\e\t ']*)
 			FILECHAT="${filechat}"; return 201;; esac  #P#
@@ -6376,7 +6627,7 @@ function custom_prf
 	fi
 
 	FILECHAT="${filechat%/*}/${file##*/}"
-	FILECHAT="${FILECHAT%%.[Pp][Rr]}";
+	FILECHAT="${FILECHAT%%.[PpMm][RrDd]}";
 	FILECHAT="${FILECHAT%%.[Tt][Ss][Vv]}.tsv";  #P#
 	if ((OPTHH>1 && OPTHH<=4))
 	then 	session_sub_fifof "$FILECHAT"
@@ -6421,7 +6672,7 @@ function custom_prf
 	fi
 
 	title=${file##*/};
-	title=${title%%.[Pp][Rr]} title=${title%%.[Tt][Ss][Vv]};
+	title=${title%%.[PpMm][RrDd]} title=${title%%.[Tt][Ss][Vv]};
 	set_titlef "${title:-$name}";
 	return ${ret:-0}
 } #exit codes: 1) err; 	200) create new pr; 	201) abort.
@@ -6429,10 +6680,10 @@ function custom_prf
 #set an empty output filename
 function set_fnamef
 {
-	typeset f n m ext fname;
-	ext=${1##*.} f=$1;
+	typeset f n m ext fname retry
+	ext=${1##*.} f=$1 retry=${2:-0};
 
-	if [[ -s $1 ]]
+	if [[ -f $1 ]]
 	then 	n=0 m=0  #set a filename for output
 		for fname in "${1%.*}"*
 		do 	fname=${fname##*/} fname=${fname%.*}
@@ -6440,9 +6691,16 @@ function set_fnamef
 			((m>fname)) || ((m=fname+1))
 		done
 		set -- "${1%.*}"; set -- "${1%%?(-)*([0-9])}";
-		while [[ -s ${1}${m}.${ext} ]]; do 	((++m)); done;
+		while [[ -f ${1}${m}.${ext} ]]; do 	((++m)); done;
 		set -- "${1}${m}.${ext}";
 	fi
+
+	#claim file
+	[[ ! -e $1 && ! -L $1 ]] && (set -C; : >"$1") || {
+		[[ -f $1 && ! -L $1 ]] || return 1;
+		((!retry)) || return 1; sleep 0.6;
+		set_fnamef "$f" 200; return;
+	}
 	printf '%s\n' "${1:-${f}}"; ((${#1}));
 }
 
@@ -6510,14 +6768,16 @@ function set_reccmdf
 		if command -v termux-microphone-record
 		then 	REC_FMT="m4a";
 			REC_CMD='termux-microphone-record -r 16000 -c 1 -l 0 -f';
-			is_amodelf "$MOD" ||  #termux-mic encodes m4a only
+			is_amodelf "$MOD" || {  #termux-mic encodes m4a only
 			FILEINW="${FILEINW%.*}.${REC_FMT:=m4a}";  #encoder aac
+			FILEINW_DEF="${FILEINW_DEF%.*}.${REC_FMT}";
+			};
 			return 0;
 		fi >/dev/null 2>&1
 	fi
 
 	if command -v sox
-	then 	REC_CMD='sox -d -r 16000 -c 1'
+	then 	REC_CMD='sox -d -r 16000 -c 1'  #--clobber
 	#--input-buffer=40000, silence 1 0.50 0.1%
 	#https://sourceforge.net/p/sox/patches/124/
 	elif command -v arecord  #alsa utils
@@ -6595,12 +6855,6 @@ function shell_histf
 #https://askubuntu.com/questions/1133015/
 #https://lists.gnu.org/archive/html/bug-bash/2011-02/msg00025.html
 
-#print checksum
-function cksumf
-{
-	[[ -f "$1" ]] && wc -l -- "$@"
-}
-
 #list session files in cache dir
 function session_listf
 {
@@ -6608,6 +6862,7 @@ function session_listf
 	SESSION_LIST=1 session_globf "$@"
   )
 }
+
 #pick session files by globbing cache dir
 function session_globf
 {
@@ -6686,10 +6941,11 @@ function session_globf
 	esac
 
 	file="${CACHEDIR%%/}/${file:-${*:${#}}}"
-	file="${file%%.[Tt][Ss][Vv]}" file="${file%%.[Pp][Rr]}"
+	file="${file%%.[Tt][Ss][Vv]}" file="${file%%.[PpMm][RrDd]}"
 	file="${file%%.${sglob}}.${ext}"
 	[[ -f $file || $ok -gt 0 ]] && printf '%s' "${file}"
 }
+
 #set tsv filename based on input
 function session_name_choosef
 {
@@ -6802,16 +7058,22 @@ function session_name_choosef
 	done
 
 	if [[ ! -e ${fname} ]]
-	then 	[[ ${fname} = *.[Pp][Rr] ]] \
+	then 	[[ ${fname} = *.[PpMm][RrDd] ]] \
 		&& printf '(new prompt file)\n' >&2 \
 		|| printf '(new hist file)\n' >&2
 	fi
 	[[ ${fname} = *[!$IFS]* ]] && printf '%s\n' "$fname"
 }
+
+function unescape_raw_histf
+{
+	unescapef "$(sed -e $'s/\t[^\t]*\t"*/\\\\n/' -e 's/^"//' -e 's/"$/\\n/' -e 's/$/\\n/')";
+}
+
 #pick and print a session from hist file
 function session_sub_printf
 {
-	typeset REPLY reply file time token string buff buff_end index skip sopt copt ok m n
+	typeset REPLY reply file time token string buff buff_end txt index skip sopt copt ok m n
 	typeset regex="${regex%%${NL}*([$' \t'])}" regexb=;
 	typeset -a SPIN_CHARS=("${SPIN_CHARS0[@]}");
 	sopt= copt= ok= buff= buff_end=;
@@ -6829,21 +7091,30 @@ do 	_spinf 	#grep session with user regex
 			((skip)) && skip= ||
 			if ((${regex:+1}))
 			then 	if ((!ok))
-				then 	[[ $regex = -?* ]] && sopt="${regex%% *}" regex="${regex#* }";
-					((${#regexb})) || regexb=${regex:+$'\n'}"${regex//\"/\\\\\"}";
+				then 	sopt= ;
+					[[ $regex = -?* ]] && sopt="${regex%% *}" regex="${regex#* }";
+					((${#regexb})) || regexb="${regex//\"/\\\\\"}" regexb="${regexb//$'\t'/\\\\t}";
+					[[ "$regex" = "$regexb" ]] && regexb=;
 
 					grep $sopt "${regex}" <<<" " >/dev/null  #test user syntax
 					(($?<2)) || return 1; ((OPTK)) || copt='--color=always';
 
-					_sysmsgf 'Regex': "\`${regex}'";
-					if ! grep -q $copt $sopt "${regex}""${regexb}" "$file" 1>&2 2>/dev/null;  #grep regex match in current file
-					then 	grep -n -o $copt $sopt "${regex}""${regexb}" "${file%/*}"/*"${file##*.}" 1>&2 2>/dev/null  #grep other files
+					_sysmsgf 'Regex': "\`\`${regex}''";
+					if ! { grep -q $sopt "${regex}" "$file" 1>&2 2>/dev/null ||  #match in current file
+						{ ((${#regexb})) && grep -q $sopt "${regexb}" "$file" 1>&2 2>/dev/null ;} ;}
+						#! grep -q $sopt -e "$regex" < <(unescape_raw_histf <"$file");
+					then
+						#check other files
+						grep -n -o $copt $sopt "${regex}" "${file%/*}"/*"${file##*.}" 1>&2 2>/dev/null ||
+						((!${#regexb})) || grep -n -o $copt $sopt "${regexb}" "${file%/*}"/*"${file##*.}" 1>&2 2>/dev/null;
 						_warmsgf 'Err:' "No match at \`${file/"$HOME"/"~"}'";
 						buff= ; break 2;
 					fi; ok=1;
 				fi;
-				 grep $copt $sopt "${regex}""${regexb}" < <(_unescapef "$(cut -f1,3- -d$'\t' <<<"$buff")") >&2 &&
-				  printf '%s\n' '---' >&2 || buff= ;
+
+				txt=$( unescape_raw_histf <<<"${buff:-ERR}" );
+				 grep $copt $sopt "${regex}" <<<"$txt" >&2 &&
+				  printf '%s\n' '---' >&2 || buff= txt= ;
 			else
 				for ((n=0;n<12;++n))
 				do 	_spinf
@@ -6852,7 +7123,7 @@ do 	_spinf 	#grep session with user regex
 				done < <(tac <<<"${buff}")
 			fi
 
-			((OPTHH && OPTV)) && break 2;  #IPC#
+			((OPTHH>1 && OPTHH<=4)) && ((OPTV && ${#buff})) && break 2;  #IPC#
 			((${#buff})) && {
 			  if ((${#buff_end}))
 			  then 	((${#buff_end}>640)) && ((index=${#buff_end}-640)) || index= ;
@@ -6863,18 +7134,24 @@ do 	_spinf 	#grep session with user regex
 			  echo "${buff:0:19}" >&2  #print timestamp
 
 			  if ((${regex:+1}))
-			  then 	_sysmsgf "Correct session?" '[Y/n/p/r/a] ' ''
-			  else 	_sysmsgf "Tail of the correct session?" '[Y]es, [n]o, [p]rint, [r]egex, [a]bort ' ''
+			  then 	_sysmsgf "Correct session?" '[Y/n/l/p/r/a/?] ' ''
+			  else 	_sysmsgf "Tail of the right session?" '[Y]es, [n]o, [l]ess, [p]rint, [r]egex, [a]bort, [?] ' ''
 			  fi;
 			  reply=$(read_charf);
 			  case "$reply" in
-				[]GgSsRr/?:\;-]|[$' \t']) _sysmsgf 'grep:' '<-opt> <regex> <enter>';
+				[]GgSsRr/-]|[$' \t']) _sysmsgf 'grep:' '<-opt> <regex> <enter>';
 					_clr_ttystf;
 					read -r -e -d $'\r' -i "${regex:-${reply//[!-]}}" regex </dev/tty;
 					skip=1 ok= regexb= ;
 					continue 2;
 					;;
-				[Pp]) 	_unescapef "\\n\\n$(sed -e $'s/^.*\t//' -e 's/^"//' -e $'s/"$/\\\n/' <<<"${buff:-err}")\\n---\\n" >&2;
+				[LlVv]|[Pp]) (( ${#txt} )) ||
+					txt=$( unescape_raw_histf <<<"${buff:-err}" );
+
+					case "$reply" in
+					  [LlVv])  less <<<"${txt:-err}" >&2;;
+					  [Pp]|*)  printf '\n\n%s\n---\n' "${txt:-err}" >&2;;
+					esac;
 					skip=1 m=0 buff_end= ;
 					continue 1;
 					;;
@@ -6884,13 +7161,24 @@ do 	_spinf 	#grep session with user regex
 				[AaQq]) echo '[abort]' >&2;
 					return 201;
 					;;
+				[Hh?\;:]) printf "\n${BWHITE}--- %s ---${NC}\n" "Session Picker" >&2;
+					printf "  ${BWHITE}%-14s${NC} %s\n" \
+						"[Y]es"   "Select this session" \
+						"[n]o"    "Next older session" \
+						"[l]ess"  "View full session in pager" \
+						"[p]rint" "Print full session to stderr" \
+						"[r]egex" "Filter sessions by grep regex" \
+						"[a]bort" "Cancel selection" >&2;
+					echo >&2;
+					skip=1 m=0 buff_end= ;
+					continue 1;;
 				*) 	((${regex:+1})) && printf '%s\n' '---' >&2;
 					break 2;
 					;;
 			esac
 			}
 done
-			REPLY= reply= time= token= string= buff= buff_end= index= m= n=
+			REPLY= reply= time= token= string= buff= buff_end= txt= index= m= n=
 			continue
 		fi
 		buff="${REPLY}"${buff:+$'\n'}"${buff}"
@@ -6900,6 +7188,7 @@ done
 		); _printbf ' '
 	[[ -n ${buff} ]] && printf '%s\n' "$buff"
 }
+
 #copy session to another session file, print destination filename
 function session_copyf
 {
@@ -6918,13 +7207,17 @@ function session_copyf
 	dest="${dest:-$FILECHAT}"; case "$dest" in [Aa]bort|[Cc]ancel|[Ee]xit|[Qq]uit|[$'\e\t ']*) 	echo '[abort]' >&2; return 201;; esac
 
 	buff=$(session_sub_printf "$src") && {
-		[[ -f "$dest" ]] && { 	[[ $(tail -- "$dest") != *"$buff" ]] || return 0 ;}
+		if [[ -f "$dest" ]] &&
+			[[ "$(tail -n "$(wc -l <<<"$buff")" -- "$dest")" = *"$buff" ]]
+		then 	printf '%s\n' "$dest"; return 0;
+		fi
 		FILECHAT="${dest}" INSTRUCTION_OLD= INSTRUCTION= OPTRESUME= BREAK_SET= cmdf /break 2>/dev/null;
 		FILECHAT="${dest}" _break_sessionf; _sysmsgf 'SESSION FORK';
 		printf '%s\n' "$buff" >> "$dest" &&
 		printf '%s\n' "$dest";
 	}
 }
+
 #create or copy a session, search for and change to a session file.
 function sessionf
 {
@@ -6945,13 +7238,15 @@ function sessionf
 		#list files: /list [awe|pr|all|session]
 		list*|ls*|sessionls*|session\ ls*|sls*|s\ ls*|\
 		sessionlist*|session\ list*|slist*|s\ list*)
+			typeset GLOBIGNORE="${FILETXT_DEF##*/}";  #ignore buffer md files
+			GLOBIGNORE="${GLOBIGNORE%.*}*.${GLOBIGNORE##*.}";
 			name="${name##?(session|s\ )*([$IFS])@(list|ls)*([$IFS])}"
 			case "$name" in
 				[Aa]wesome|[Aa]we)
 					INSTRUCTION=/list awesomef;
 					return 0;;  #e:210
-				[Pp][Rr]|[Pp]rompt|[Pp]rompts)
-					typeset SGLOB='[Pp][Rr]' EXT='pr' name= msg=Prompt;;  #duplicates opt `-S .list` fun
+				[Pp][Rr]|[Mm][Dd]|[Pp]rompt|[Pp]rompts)  #duplicates opt `-S .list` fun
+					typeset SGLOB='[PpMm][RrDd]' EXT='pr' name= msg=Prompt;;
 				[Aa]ll|[Ee]verything|[Aa]nything|+([./*?-]))
 					typeset SGLOB='*' EXT='*' name= msg=All;;
 				[Tt][Ss][Vv]|[Ss]ession|[Ss]essions)
@@ -7017,11 +7312,12 @@ function sessionf
 			*) if ((optsession>3))
 			   then  #command /fork
 			    cmdf -C;
-			    sessionf /session "${dest:-${2:-$FILECHAT}}";
+			    sessionf /session "${dest:-${2:-$FILECHAT}}" || return $?;
 			  fi
 			  ;;
 			esac;
 		else
+			return $?;
 			unset file;
 		fi; dest=;
 	#change to hist file
@@ -7065,8 +7361,12 @@ function sessionf
 		fi
 	fi
 
-	[[ ${file:-$FILECHAT} = "$FILECHAT" ]] && msg=Current || TOTAL_OLD= MAX_PREV= msg=Change;
-       	FILECHAT="${file:-$FILECHAT}";
+	if [[ ${file:-$FILECHAT} = "$FILECHAT" ]]
+	then 	msg=Current;
+	else 	TOTAL_OLD= MAX_PREV= CKSUM_OLD= ;
+		msg=Change;
+	fi
+       	FILECHAT="${file:-$FILECHAT}"; ckmarkf;
 	_sysmsgf "History $(printf '%7s' "$msg"):" "${FILECHAT/"$HOME"/"~"}" $'\n\n';
 
 	title=${FILECHAT##*/};
@@ -7075,6 +7375,7 @@ function sessionf
 	((OPTEXIT>1)) && exit;
        	return 0
 }
+
 function session_sub_fifof
 {
 	if [[ -f "$*" ]]
@@ -7089,17 +7390,159 @@ function session_sub_fifof
 function cleanupf
 {
 	typeset ret=$?
-	SCRIPT_NAME=${TERM%%-*} set_titlef "";
+	typeset pid cache file now ts
+	trap "trap '-' INT HUP QUIT TERM EXIT; printf '${NC}\nCleanup in progress (%d)! Press <CTRL-C> again to abort.\n' \"$$\" >&2;" INT;
+
 	printf "${NC}" >&2;  #reset text colour
 	((!ret)) || [[ ! -t 1 ]] || printf "\\n" >&2;
+	SCRIPT_NAME=${TERM%%-*} set_titlef "";
 
-	((${#PIDS[@]})) || return $ret;
+	#flush entries not yet appended by the main loop
+	((CHAT_ENV && (MTURN+OPTRESUME) )) && history -a;
+
+	((!${#PIDS[@]})) || {
 	for pid in ${PIDS[@]}
        	do 	kill -- $pid 2>/dev/null;
        	done;
+	wait ${PIDS[@]}  &>/dev/null
+	};
 
-	wait ${PIDS[@]}  &>/dev/null;
+	((!${#CACHE_FILES_RM[@]} || LEGACY_CACHE_NAMES)) || {
+	shopt -s nullglob;
+
+	#own files: renamed buffers, rotations (.2 .N .PID), request
+	#bodies (.block.json), interrupted publish temps, and !tmp
+	for cache in "${CACHE_FILES_RM[@]}"  "${FILE_DEF%.*}.$$".*  \
+		"${FILESTREAM_DEF%.*}.$$".*  "${FILEFIFO_DEF%.*}.$$".*  \
+		"${FILETXT_DEF%.*}.$$".*  "${FILEINW_DEF%.*}.$$".*  \
+		"${CACHEDIR%/}"/*.tmp."$$"?(.*)
+	do
+		case "$cache" in  #exceptions 
+		  #"${FILETXT_DEF%.*}".+([0-9])?(.+([0-9])).[Mm][Dd]) :;;  #md bypass exception clause  #XX#
+		  *.[Tt][Ss][Vv]|*.[Pp][Rr]|*.[Tt][Xx][Tt]) continue 1;;  #never user sessions/prompts  #X#
+		esac;
+
+		[[ ! -f "$cache" ]] || rm -f -- "$cache";
+	done;
+
+	#orphans of dead instances (crash, kill -9)
+	now=$(printf '%(%s)T' -1 || date +%s);
+
+	for cache in "${CACHEDIR%/}"/*.tmp.+([0-9])?(.*)  "${FILELITELLM}".tmp  \
+		"${FILE_DEF%.*}".+([0-9]).*  "${FILESTREAM_DEF%.*}".+([0-9]).*  \
+		"${FILEFIFO_DEF%.*}".+([0-9]).*  "${FILETXT_DEF%.*}".+([0-9]).* \
+		"${FILEINW_DEF%.*}".+([0-9]).*  "${CACHEDIR%/}"/*.[Tt][Ss][Vv]-e
+	do
+		[[ -f "$cache" ]] || continue 1;
+		file=${cache##*/} ts= pid= ;
+
+		case "${cache##*/}" in  #exceptions 
+		  "${FILELITELLM##*/}".tmp)  pid=4194306;;  #legacy, skip pid test, max 4194304
+		  *.[Tt][Mm][Pp].*)  pid=${cache##*.[Tt][Mm][Pp].};;  #NAME.EXT.tmp.PID.XXXXXX
+		  #"${FILETXT_DEF%.*}".+([0-9])?(.+([0-9])).[Mm][Dd]) :;;  #md bypass exception clause  #XX#
+		  *.[Tt][Ss][Vv]|*.[Pp][Rr]|*.[Tt][Xx][Tt])  continue 1;;  #user files, e.g. chatgpt.2025.tsv  #X#
+		  *)  pid=${cache##*/} pid=${pid#*.};;  #NAME.PID[.N|.block].EXT
+		esac;
+		pid=${pid%%.*};
+
+		[[ $pid = +([0-9]) ]] || continue 1;
+		kill -0 -- "$pid" 2>/dev/null && continue 1;
+
+		ts=$(get_file_mtime "$cache") || continue 1;
+		((ts>0 && now - ts > EXPIRY )) || continue 1;
+
+		rm -f -- "$cache";
+	done;
+
+	shopt -u nullglob;
+	}
+
+	trap '-' INT HUP QUIT TERM EXIT;
 	return $ret
+}
+
+#checksum checker
+function ckpointf
+{
+	typeset instruction extra line old var key
+
+	[[ -n $CKSUM_OLD ]] && ((!BREAK_SET || OPTRESUME)) || return 0;
+	CKSUM=$(cksumf "$FILECHAT") || return 2;
+
+	#hist file switch, rebase silently
+	[[ ${CKSUM#*[0-9][[:space:]]} = "${CKSUM_OLD#*[0-9][[:space:]]}" ]] ||
+	  { 	CKSUM_OLD=$CKSUM; return 0 ;}
+
+	[[ $CKSUM != "${CKSUM_OLD:-$CKSUM}" ]] || return 0;
+
+	case \ $*\  in 	*\ ed\ *) extra=", [e]dit";; esac;
+
+	while _warmsgf $'\nErr: History file modified\a'
+	Color200=${NC} _warmsgf 'Fork session?' "[Y]es, [n]o, [k]ill_tail, [l]ess, [h]ist${extra}, [i]gnore, [?] " ''
+	do
+		key=$(read_charf) || return 1; echo >&2;
+		case "$key" in
+			[Ee]) 	[[ -z $extra ]] || return 199;;
+			[Q])  	return 202;;
+			[AaNnOoq]|$'\e') ckmarkf || return 2; break;;
+			[Hh]) _edf "$FILECHAT";;
+			[IiGg])
+				CKSUM_OLD= CKSUM= ;
+				function cksumf { 	: ;};
+				function ckpointf { 	: ;};
+				break;;
+			[KkMm])  #mask extraneous entries
+				read -r old var <<<"$CKSUM_OLD";
+				read -r line var <<<"$CKSUM";
+				[[ $old = [0-9]* ]] &&
+				((10#${line} - 10#${old} > 0)) &&
+				line=$((10#${old} + 1)) &&
+				sed -i -e "${line},\$ s/^/#/" "$FILECHAT" &&
+				{ 	ckmarkf; break ;};;
+			[LlVvPp])
+				((${#HIST})) || typeset HIST=$(
+				  MODMAX=$((MODMAX+4194304));
+				  Q_TYPE="\\n${Q_TYPE}" A_TYPE="\\n${A_TYPE}" MOD= OLLAMA= \
+				  TKN_PREV= MAX_PREV= OPTHH=1 set_histf 2>/dev/null;
+				  printf '%s' "$HIST" );
+				instruction="${INSTRUCTION:-${GINSTRUCTION_PERM:-${GINSTRUCTION:-${ANTHROPICAI:+${INSTRUCTION_OLD}}}}}"
+
+				printf '\n%s\n\n[%s%s]\n\n[%s response]\n' \
+				"$(unescapef "${HIST:-${instruction}}")" \
+				"$(unescapef "${RESTART-$Q_TYPE}")" "${REPLY_CMD:-$REPLY}" \
+				"$(unescapef "${START-$A_TYPE}")" |
+				if (( (${#HIST}>0 ? ${#HIST} : ${#instruction})+${#REPLY} > COLUMNS*LINES ))
+				then  less -S >&2 || less >&2;
+				else  cat >&2;
+				fi;;
+			[?\/\;:])  #help snippet
+				printf "\n${BWHITE}--- %s ---${NC}\n%s\n\n" \
+					"History Modified" \
+					"History file (TSV) changed externally (e.g. concurrent instance)." >&2;
+				printf "  ${BWHITE}%-14s${NC} %s\n" \
+					"[Y]es"        "Fork original session to tail and resume" \
+					"[n]o"         "Accept changes and proceed" \
+					"[k]ill_tail"  "Mask extraneous (appended) tail lines" \
+					"[l]ess"       "View session cache state" \
+					"[h]ist"       "Edit raw history file" \
+					"[e]dit"       "Edit current prompt" \
+					"[i]gnore"     "Disable checksum guard for session" >&2;
+				echo >&2;;
+			[Yy]|'') return 200;;
+			#*) return 200;;
+		esac;
+	done;
+}
+
+function ckmarkf
+{
+	CKSUM_OLD=$(cksumf "${1:-$FILECHAT}");
+}
+
+#print checksum
+function cksumf
+{
+	[[ -f "$1" ]] && wc -l -- "$@"
 }
 
 #ollama fun
@@ -7158,7 +7601,6 @@ function set_localaif
 #google ai
 function set_googleaif
 {
-	FILE_PRE="${FILE%%.json}.pre.json";
 	GOOGLE_API_KEY=${GOOGLE_API_KEY:-${GEMINI_API_KEY:?Required}}
 	((${#OPENAI_API_KEY})) || OPENAI_API_KEY=$PLACEHOLDER
 	((${#GOOGLE_BASE_URL})) || GOOGLE_BASE_URL=${OPENAI_BASE_URL:-$GOOGLE_BASE_URL_DEF};
@@ -7170,7 +7612,7 @@ function set_googleaif
 		then 	curl -\# ${FAIL} -L "$GOOGLE_BASE_URL/models?key=$GOOGLE_API_KEY" -o "$FILE"
 		else 	curl -\# ${FAIL} -L "$GOOGLE_BASE_URL/models/${1}?key=$GOOGLE_API_KEY" -o "$FILE"
 		fi && {
-		if ((OPTL>1))
+		if ((OPTL>1)) || [[ -n $1 ]]
 		then 	jq . -- "$FILE";
 		else 	jq -r '(.models|.[]?|.name|split("/")|.[1])//.' -- "$FILE" | tee -- "$FILEMODEL" && {
 			  [[ ! -t 1 ]] || printf "${BWHITE}%s:${NC} %d\\n" "models" "$(wc -l <"$FILEMODEL")" >&2; };
@@ -7183,7 +7625,7 @@ function set_googleaif
 		((STREAM)) && epn='streamGenerateContent';
 		if curl "$@" ${FAIL} -L "$GOOGLE_BASE_URL/models/$MOD:${epn}?key=$GOOGLE_API_KEY" \
 			-H 'Content-Type: application/json' -X POST \
-			-d "$BLOCK"  ##| tee "$FILE_PRE" | sed -n 's/^ *"text":.*/{ & }/p'
+			-d "$BLOCK";  #grep '^ *"text":'
 		then 	[[ \ $*\  = *\ -s\ * ]] || _clr_lineupf;
 		else 	return $?;  #E#
 		fi
@@ -7191,7 +7633,7 @@ function set_googleaif
 	function __tiktokenf
 	{
 		typeset epn block buff ret;
-		((OPTV==97)) || set -- "$(escapef "$*")";  #IPC
+		((OPTV==97)) || set -- "$(escapef "$*")";  #IPC#
 
 		epn="countTokens";
 		block="{ \"contents\": [{ \"parts\":[{ \"text\": \"${*}\"}]}]}";
@@ -7293,7 +7735,7 @@ function set_anthropicf
 		[[ ${MOD##*[/]} = *claude-sonnet-[4-9]* || ${MOD##*[/]} = *claude-opus-[5-9]* || ${MOD##*[/]} = *claude-opus-4-[6-9]* ]] && var="${var},context-1m-2025-08-07";  #T#
 
 		# prompt caching
-		((ANTHROPICAI_CACHE_CONTROL_DISABLE>0)) || var="${var},prompt-caching-2024-07-31";
+		#((ANTHROPICAI_CACHE_CONTROL_DISABLE>0)) || var="${var},prompt-caching-2024-07-31";  #General Availability
 
 		#consolidate beta api parameters
 		((${#var})) && set -- "$@" --header "anthropic-beta: ${var:1}";
@@ -7301,7 +7743,7 @@ function set_anthropicf
 
 		if curl "$@" ${FAIL} -L "${ANTHROPIC_BASE_URL}${ENDPOINTS[EPN]}" \
 			--header "x-api-key: $ANTHROPIC_API_KEY" \
-			--header "anthropic-version: 2023-06-01" \
+			--header "anthropic-version: 2026-10-21" \
 			--header "content-type: application/json" \
 			--data "$BLOCK";
 		then 	[[ \ $*\  = *\ -s\ * ]] || _clr_lineupf;
@@ -7311,7 +7753,7 @@ function set_anthropicf
 	function __tiktokenf
 	{
 		typeset block buff ret;
-		((OPTV==97)) || set -- "$(escapef "$*")";  #IPC
+		((OPTV==97)) || set -- "$(escapef "$*")";  #IPC#
 
 		block="{ \"messages\": [ { \"content\": \"${*}\", \"role\": \"user\" } ], \"model\": \"${MOD:-err}\" }";
 
@@ -7324,7 +7766,7 @@ function set_anthropicf
 		((!${#1})) ||
 		curl -fsS --connect-timeout 5 --max-time 16 -L "${ANTHROPIC_BASE_URL}/messages/count_tokens" \
 		    -H "X-Api-Key: $ANTHROPIC_API_KEY" \
-		    -H "anthropic-version: 2023-06-01" \
+		    -H "anthropic-version: 2026-10-21" \
 		    -H 'Content-Type: application/json' \
 		    -d "$block" | jq -er '.input_tokens//empty';
 		ret=$?; printf '%s\b' ' ' >&2;
@@ -7377,13 +7819,13 @@ function set_anthropicf
 		then
 			curl -\# ${FAIL} -L "${ANTHROPIC_BASE_URL}/models/${1}" \
 			-H "X-Api-Key: $ANTHROPIC_API_KEY" \
-			-H "anthropic-version: 2023-06-01" \
+			-H "anthropic-version: 2026-10-21" \
 			| jq . \
 			|| _list_modelsf;
 		else
 			curl -\# ${FAIL} -L "${ANTHROPIC_BASE_URL}/models" \
 			-H "X-Api-Key: $ANTHROPIC_API_KEY" \
-			-H "anthropic-version: 2023-06-01" \
+			-H "anthropic-version: 2026-10-21" \
 			| jq -r '.data[].id' | tee -- "$FILEMODEL" \
 			|| ! { _list_modelsf || return ;} || return;
 			[[ ! -t 1 ]] || printf "${BWHITE}%s:${NC} %d\\n" "models" "$(wc -l <"$FILEMODEL")" >&2;
@@ -7413,7 +7855,7 @@ function set_xaif
 	function __tiktokenf
 	{
 		typeset block buff ret;
-		((OPTV==97)) || set -- "$(escapef "$*")";  #IPC
+		((OPTV==97)) || set -- "$(escapef "$*")";  #IPC#
 
 		block="{ \"text\": \"${*}\", \"model\": \"${MOD:-err}\" }";
 
@@ -7505,7 +7947,7 @@ date  no-date  format  voice  awesome-zh  awesome  source  no-truncation  tmp
 				|| MODEL_SPECS_DISABLE=-1;
 				LITELLM_MODEL_SPECS_DISABLE=-1;
 				[[ -f $FILELITELLM ]] \
-				&& mv -fv "${FILELITELLM}" "${FILELITELLM%.*}.old.${FILELITELLM##*.}";
+				&& mv -fv -- "${FILELITELLM}" "${FILELITELLM%.*}.old.${FILELITELLM##*.}" >&2;
 			elif [[ $OPTARG = N ]]
 			then 	#force use of provider and litellm model specs
 				MODEL_SPECS_DISABLE=-1;
@@ -7541,7 +7983,7 @@ date  no-date  format  voice  awesome-zh  awesome  source  no-truncation  tmp
 			REASON_EFFORT=${OPTARG:?--effort/--think requires mode/tokens};;
 		e) 	((++OPTE));;
 		E) 	((++OPTEXIT));;
-		f$OPTF) unset EPN MOD MOD_CHAT MOD_AUDIO MOD_SPEECH MOD_SPEECH_GROQ SPEECH_GROQ MOD_RESPONSES RESPONSES_API MODMAX INSTRUCTION OPTZ_VOICE OPTZ_VOICE_GROQ OPTZ_SPEED OPTZ_FMT OPTC OPTLOG USRLOG OPTRESUME OPTCMPL OPTTIKTOKEN OPTTIK OPTTIK_ENC OPTYY OPTFF OPTK OPTKK OPT_KEEPALIVE OPTHH OPTINFO OPTL OPTMARG OPTMM OPTNN OPTMAX OPTA OPTAA OPTN OPTP OPTT OPTTW OPTV OPTVV OPTW OPTWW OPTZ OPTZZ OPTSTOP OPTCLIP CATPR OPTCTRD OPTMD Q_TYPE A_TYPE RESTART START STOPS OPTSUFFIX SUFFIX CHATGPTRC REC_CMD PLAY_CMD CLIP_CMD STREAM MEDIA MEDIA_CMD MD_CMD OPTE OPTEXIT BASE_URL OLLAMA MISTRALAI LOCALAI GROQAI ANTHROPICAI OPENROUTER XAI GOOGLEAI GPTCHATKEY READLINEOPT MULTIMODAL OPTFOLD HISTSIZE WAPPEND NO_DIALOG NO_OPTMD_AUTO WHISPER_GROQ WHISPER_MISTRAL INST_TIME REASON_EFFORT VERBOSITY TRUNCATION_DISABLE CACHEDIR OPTTMP OPTZ_MAX OPTSEED MISTRALAI_REASONING_CONTROL_DISABLE ANTHROPICAI_CACHE_CONTROL_DISABLE LITELLM_MODEL_SPECS_DISABLE MODEL_SPECS_DISABLE DEEPSEEK MOD_DEEPSEEK MOD_AUDIO_MISTRAL INSTRUCTION_CHAT OPT_MINP OPT_REPEAT;
+		f$OPTF) unset EPN MOD MOD_CHAT MOD_AUDIO MOD_SPEECH MOD_SPEECH_GROQ SPEECH_GROQ MOD_RESPONSES RESPONSES_API MODMAX INSTRUCTION OPTZ_VOICE OPTZ_VOICE_GROQ OPTZ_SPEED OPTZ_FMT OPTC OPTLOG USRLOG OPTRESUME OPTCMPL OPTTIKTOKEN OPTTIK OPTTIK_ENC OPTYY OPTFF OPTK OPTKK OPT_KEEPALIVE OPTHH OPTINFO OPTL OPTMARG OPTMM OPTNN OPTMAX OPTA OPTAA OPTN OPTP OPTT OPTTW OPTV OPTVV OPTW OPTWW OPTZ OPTZZ OPTSTOP OPTCLIP CATPR OPTCTRD OPTMD Q_TYPE A_TYPE RESTART START STOPS OPTSUFFIX SUFFIX CHATGPTRC REC_CMD PLAY_CMD CLIP_CMD STREAM MEDIA MEDIA_CMD MD_CMD OPTE OPTEXIT BASE_URL OLLAMA MISTRALAI LOCALAI GROQAI ANTHROPICAI OPENROUTER XAI GOOGLEAI GPTCHATKEY READLINEOPT MULTIMODAL OPTFOLD HISTSIZE WAPPEND NO_DIALOG NO_OPTMD_AUTO WHISPER_GROQ WHISPER_MISTRAL INST_TIME REASON_EFFORT VERBOSITY TRUNCATION_DISABLE CACHEDIR OPTTMP OPTZ_MAX OPTSEED MISTRALAI_REASONING_CONTROL_DISABLE XAI_GUIDELINES_OPT ANTHROPICAI_CACHE_CONTROL_DISABLE ANTHROPICAI_CACHE_CONTROL_TTL XAI_GUIDELINES_DISABLE LITELLM_MODEL_SPECS_DISABLE MODEL_SPECS_DISABLE DEEPSEEK MOD_DEEPSEEK MOD_AUDIO_MISTRAL INSTRUCTION_CHAT OPT_MINP OPT_REPEAT EXPIRY LEGACY_CACHE_NAMES;
 			unset MOD_LOCALAI MOD_OLLAMA MOD_MISTRAL MOD_GOOGLE MOD_GROQ MOD_AUDIO_GROQ MOD_ANTHROPIC MOD_OPENROUTER MOD_XAI;
 			unset OPENAI_MODEL LOCALAI_MODEL OLLAMA_MODEL GEMINI_MODEL MISTRAL_MODEL GROQ_MODEL ANTHROPIC_MODEL OPENROUTER_MODEL XAI_MODEL DEEPSEEK_MODEL;
 			unset RED BRED YELLOW BYELLOW PURPLE BPURPLE ON_PURPLE CYAN BCYAN WHITE BWHITE INV ALERT BOLD NC;
@@ -7650,8 +8092,9 @@ date  no-date  format  voice  awesome-zh  awesome  source  no-truncation  tmp
 	esac; OPTARG= ;
 done
 shift $((OPTIND -1))
-unset LANGW MTURN CHAT_ENV CMD_ENV SKIP PSKIP XSKIP EDIT INDEX BAD_RES REPLY REPLY_CMD REPLY_CMD_DUMP REPLY_TRANS REGEX SGLOB EXT PIDS NO_CLR WARGS ZARGS WCONTEXT MEDIA MEDIA_CMD MEDIA_IND MEDIA_CMD_IND SMALLEST DUMP PREPEND BREAK_SET SKIP_SH_HIST OK_DIALOG DIALOG_CLR OPT_SLES RET MOD_REASON MOD_THINK OPTT_REASON OPTA_REASON OPTAA_REASON OPTMAX_REASON STURN LINK_CACHE LINK_CACHE_BAD HARGS GINSTRUCTION_PERM INSTRUCTION_RESET MD_AUTO TRAP_WEDIT TRAP_EDIT EPN_OLD ANS_OLD NC RESPONSES_AUTO OPTC_OLD OPTCMPL_OLD OPTA_AUTO regex init buff var arr tkn n s
-typeset -a PIDS MEDIA MEDIA_CMD MEDIA_IND MEDIA_CMD_IND WARGS ZARGS arr
+unset LANGW MTURN CHAT_ENV CMD_ENV SKIP PSKIP XSKIP EDIT INDEX BAD_RES REPLY REPLY_CMD REPLY_CMD_DUMP REPLY_TRANS REGEX SGLOB EXT PIDS NO_CLR WARGS ZARGS WCONTEXT MEDIA MEDIA_CMD MEDIA_IND MEDIA_CMD_IND SMALLEST DUMP PREPEND BREAK_SET SKIP_SH_HIST OK_DIALOG DIALOG_CLR OPT_SLES RET MOD_REASON MOD_THINK OPTT_REASON OPTA_REASON OPTAA_REASON OPTMAX_REASON STURN LINK_CACHE LINK_CACHE_BAD HARGS GINSTRUCTION_PERM INSTRUCTION_RESET MD_AUTO TRAP_WEDIT TRAP_EDIT EPN_OLD ANS_OLD NC RESPONSES_AUTO OPTC_OLD OPTCMPL_OLD OPTA_AUTO NO_SH_ECHO CKSUM CKSUM_OLD regex init buff var arr tkn n s
+typeset -a PIDS MEDIA MEDIA_CMD MEDIA_IND MEDIA_CMD_IND WARGS ZARGS CACHE_FILES_RM arr
+CACHE_FILES_RM=( );
 
 set -o ${READLINEOPT:-emacs};  #required, hopefully overruled by user ~/.inputrc
 bind 'set enable-bracketed-paste on';  #requires "read -e -d $'\r'" hack
@@ -7910,6 +8353,17 @@ set_maxtknf "${OPTMM:-$OPTMAX}"
 #recalculate max_tokens when model cap too small
 ((OPTMAX<MODMAX)) || ((OPTMAX=(MODMAX/2)+1))
 
+#anthropic cache ttl options
+if { ((ANTHROPICAI)) || is_anthropic_openrouterf ;} &&
+	((ANTHROPICAI_CACHE_CONTROL_DISABLE<=0)) && ((${#ANTHROPICAI_CACHE_CONTROL_TTL}))
+then 	if [[ $ANTHROPICAI_CACHE_CONTROL_TTL != [0-9]+([0-9a-z]) ]]
+	then 	[[ ${ANTHROPICAI_CACHE_CONTROL_TTL} != *[!$IFS]* ]] ||
+		_warmsgf "Err:" "Bad Anthropic API TTL setting -- \`\`${ANTHROPICAI_CACHE_CONTROL_TTL:-err}''";
+		unset ANTHROPICAI_CACHE_CONTROL_TTL;
+	fi
+else 	unset ANTHROPICAI_CACHE_CONTROL_TTL;
+fi
+
 #model options
 ((OPTFF+OPTHH+OPTZZ+OPTL+OPTTIKTOKEN+OPTEMBED+OPTINFO)) ||
 MOD= MOD_REASON= MOD_THINK= REASON_EFFORT= \
@@ -8040,8 +8494,16 @@ command -v tac >/dev/null 2>&1 || function tac { 	tail -r "$@" ;}  #bsd
     *)  FAIL="--fail-with-body";;
   esac;
 
+#command to force update $COLUMNS (checkwinsize)
+#bash checks size after a foreground external command finishes
+if ! WINSIZE_REFRESH_CMD=$(type -P true 2>/dev/null) ||
+	! "$WINSIZE_REFRESH_CMD" 2>/dev/null
+then 	WINSIZE_REFRESH_CMD=":";
+fi  #zsh/ksh: whence -p true; external which: env which true;
+
 trap 'cleanupf; exit;' EXIT
-trap 'exit' HUP QUIT TERM  #KILL
+trap 'exit 143' TERM; trap 'exit 131' QUIT;
+trap 'exit 130' INT; trap 'exit 129' HUP;
 
 if ((OPTZZ))  #last response json
 then 	lastjsonf;
@@ -8072,6 +8534,10 @@ then  #whisper log
 	fi; _sysmsgf 'Transcription Log:' "$FILEWHISPERLOG";
 elif ((OPTHH))  #edit history/pretty print last session
 then 	OPTRESUME=1 BREAK_SET=
+	if ((OPTHH>1 && !OPTTMP))
+	then 	FILEFIFO="${FILEFIFO%.*}.$$.${FILEFIFO##*.}";
+		CACHE_FILES_RM+=( "$FILEFIFO" );
+	fi
 	[[ -z $INSTRUCTION && $1 = [.,][!$IFS]* ]] && INSTRUCTION=$1 && shift;
 	if [[ $INSTRUCTION = [.,]* ]]
 	then 	custom_prf
@@ -8086,19 +8552,20 @@ then 	OPTRESUME=1 BREAK_SET=
 		((OPTC || EPN==6 || EPN==12)) && OPTC=2;
 		((OPTC+RESPONSES_API+OPTRESUME+OPTCMPL+OPTSUFFIX)) || OPTC=1;
 		MODMAX=$((MODMAX+4194304)) || MODMAX=4194304;
-		Q_TYPE="\\n${Q_TYPE}" A_TYPE="\\n${A_TYPE}" OLLAMA= set_histf '';
+		Q_TYPE="\\n\\n${Q_TYPE}" A_TYPE="\\n\\n${A_TYPE}" OLLAMA= set_histf '';
 
 		HIST=$(unescapef "${HIST:-"-*>[SESSION BREAK]<*-"}")
 		if ((OPTMD))
 		then 	usr_logf "$HIST" | mdf
 		else 	usr_logf "$HIST" | foldf
 		fi
-		#[[ ! -e $FILEFIFO ]] || rm -- "$FILEFIFO"
+		[[ ! -e $FILEFIFO ]] || rm -- "$FILEFIFO";
 	elif [[ -t 1 ]]
 	then 	_edf "$FILECHAT"
 	else 	cat -- "$FILECHAT"
 	fi
 	_sysmsgf "Hist   File:" "${FILECHAT_OLD:-$FILECHAT}"
+	du -h "${FILECHAT_OLD:-$FILECHAT}" >&2 2>/dev/null;
 elif ((OPTTIKTOKEN))
 then
 	((OPTTIKTOKEN>2)) || [[ ! -t 0 && ! -t 1 ]] || sysmsgf 'Language Model:' "$MOD"
@@ -8124,13 +8591,13 @@ then
 	var= ok=;
 	for var; do 	[[ -f $var ]] && ok=1 && break; done;
 	((!ok)) && [[ -s $FILEINW ]] &&
-	if [[ $1 = @(.|last|retry) ]]
+	if [[ $1 = @(.|[Ll]ast|[Rr]etry) ]]
 	then 	set -- "$FILEINW" "${@:2}";
 		_sysmsgf 'Cached recording';
-	elif ((${#} >1)) && [[ ${@:${#}} = @(.|last|retry) ]]
+	elif ((${#} >1)) && [[ ${@:${#}} = @(.|[Ll]ast|[Rr]etry) ]]
 	then 	set -- "$FILEINW" "${@:1:${#}-1}";
 		_sysmsgf 'Cached recording';
-	elif [[ $2 = @(.|last|retry) ]]
+	elif [[ $2 = @(.|[Ll]ast|[Rr]etry) ]]
 	then 	set -- "$FILEINW" "$1" "${@:3}";
 		_sysmsgf 'Cached recording';
 	fi; var= ok=;
@@ -8184,6 +8651,30 @@ else
 
 	#reassign stdin to the terminal for the remainder of the script
 	[[ -t 0 ]] || exec 0< /dev/tty;
+
+	#update cache filenames to avoid concurrent use collision
+	((OPTTMP + LEGACY_CACHE_NAMES)) || {
+	shopt -s nullglob;
+
+	for varname in FILE FILESTREAM FILEFIFO FILETXT FILEINW
+	do
+		var=${!varname} && fname=${var##*/} ||
+		eval "var=\"\$${varname}\"; fname=\"\${var##*/}\"";  #fallback
+
+		{ printf -v "$varname" '%s' "${var%.*}.$$.${var##*.}" && var=${!varname} ;} ||
+		eval "$varname=\"${var%.*}.$$.${var##*.}\"; var=\"\$$varname\"";
+
+		case "$varname" in  #exceptions
+		  FILE)  cache_copyf "$FILE_DEF" "$FILE";
+		         CACHE_FILES_RM+=( "${FILE%.*}.block.json" );;
+		esac;
+
+		CACHE_FILES_RM+=( "${var:-${!varname}}" );
+	done;
+
+	shopt -u nullglob;
+	varname= var= fname= ;
+	};
 
 	#custom / awesome prompts
 	case "${1:0:32}${2:0:32}" in
@@ -8353,19 +8844,38 @@ else
 		fi
 	fi
 	if [[ $INSTRUCTION = *[!:$IFS]* ]]
-	then 	_sysmsgf 'INSTRUCTION:' "\`$INSTRUCTION'" 2>&1 | foldf >&2;
+	then 	_sysmsgf 'INSTRUCTION:' "\`\`$INSTRUCTION''" 2>&1 | foldf >&2;
 		((GOOGLEAI)) && GINSTRUCTION=$INSTRUCTION INSTRUCTION=;
 	fi
 
 	if ((MTURN))  #chat mode (multi-turn, interactive)
-	then 	[[ -t 1 ]] && _printbf 'history_bash'; var=$SECONDS;  #only visible when large and slow
-		history -c; history -r; history -w &  #prune & rewrite history file
+	then 	[[ -t 1 ]] && _printbf 'history_bash'; var=$SECONDS;
+		history -c;   #clear history list
+
+		if [[ -s "$HISTFILE" ]] && history -r && ((HISTSIZE>0))  #read hist file
+		then
+			if ((RANDOM%16==0)) || {
+			  n=$(grep -c -e '^#[0-9][0-9]*$' "$HISTFILE") && ((n>HISTSIZE*3));
+			}
+			then 	histfile="$HISTFILE".tmp.$$;
+				CACHE_FILES_RM+=( "$histfile" );
+
+				cp -- "$HISTFILE" "$histfile" &&
+				history -w "$histfile" &&  #prune & rewrite
+				mv -f -- "$histfile" "$HISTFILE";
+
+				[[ ! -f "$histfile" ]] || rm -- "$histfile";
+			fi; histfile= n= ;
+		fi;
 		[[ -t 1 ]] && _printbf '            ';
-		((SECONDS-var>1)) && _warmsgf 'Warning:' "Bash history size -- $(duf "$HISTFILE")";
+		((SECONDS-var>2)) && _warmsgf 'Warning:' "Bash history size -- $(duf "$HISTFILE")";
+
 		if ((OPTRESUME)) && [[ -s $FILECHAT ]]
-		then 	REPLY_OLD=$(grep_usr_lastlinef);
+		then
+			REPLY_OLD=$(grep_usr_lastlinef);
 		elif [[ -s $HISTFILE ]]
-		then 	case "$BASH_VERSION" in  #avoid bash4 hanging
+		then
+			case "$BASH_VERSION" in  #avoid bash4 hanging
 				[0-3]*|4.[01]*|4|'') 	:;;
 				*) 	trim_lf "$(fc -ln -1)" "*([$IFS])"
 					REPLY_OLD="$TRIM";;
@@ -8399,12 +8909,13 @@ else
 	then 	set -- ; SKIP_SH_HIST=;
 	fi
 
+	((OPTRESUME)) && BREAK_SET= &&
+	fix_breakf "$FILECHAT" && ckmarkf;
+
 	#print session context?
 	if ((OPTRESUME==1)) && ((OPTV<2)) && [[ -s $FILECHAT ]]
 	then 	OPTPRINT=1 session_sub_printf "$(tail -- "$FILECHAT" >"$FILEFIFO")$FILEFIFO" >/dev/null;
 	fi
-
-	((OPTRESUME)) && BREAK_SET= && fix_breakf "$FILECHAT";
 
 	#preview of token count and print user feedback
 	if ((${#1}+${#2})) && ((!(OPTE+OPTX) )) && [[ ! -e $1 && ! -e ${@:${#}} ]]
@@ -8425,12 +8936,14 @@ else
 	((OPTE && ${#})) && { 	REPLY=$* EDIT=1 SKIP= WSKIP=; set -- ;}
 
 	while :
-	do 	trap "exit" INT; XSKIP=;
+	do 	trap 'exit 130' INT; XSKIP=;
+
 		((TRAP_EDIT)) && set -- &&
 		  EDIT=1 REPLY_CMD_DUMP= SKIP_SH_HIST= WSKIP= SKIP= JUMP= OPTAWE= TRAP_EDIT=;
 
-		((MTURN+OPTRESUME)) && ((!OPTEXIT)) &&
-		  CKSUM_OLD=$(cksumf "$FILECHAT");
+		((MTURN+OPTRESUME)) && ((OPTEXIT<2)) &&
+		  ((!BREAK_SET || OPTRESUME)) && [[ -z $CKSUM_OLD ]] &&
+		  ckmarkf;
 
 		if ((REGEN>0))  #regen + edit prompt
 		then 	if ((REGEN==1))
@@ -8442,6 +8955,8 @@ else
 				# "//" edit it, with readline or the editor.
 			fi; REGEN=-1;
 		fi; RET=;
+
+		"${WINSIZE_REFRESH_CMD:-:}";  #update COLUMNS variable
 		((OPTAWE)) || {  #awesome 1st pass skip
 
 		#prompter pass-through
@@ -8480,10 +8995,10 @@ else
 							195) 	WSKIP=1 XSKIP= EDIT= WAPPEND=1 REPLY_OLD=$REPLY REPLY_CMD_DUMP= REPLY_CMD= SKIP_SH_HIST= BAD_RES=;
 								((OPTW)) || cmdf -ww;
 								set --; break;;  #whisper append (hidden option)
-							0) 	XSKIP=1 BAD_RES=;
+							0) 	XSKIP=1 BAD_RES=;  #yes
 								((${#REPLY}+${#PREPEND})) || OPTX=;
-								set -- "$REPLY"; break;  #IPC#
-								trap 'trap "exit" INT; TRAP_WEDIT=1 TRAP_EDIT=1; ((MTURN)) || tty_sanityf || exit; ((!OPTEXIT)) || exit;' INT;;  #yes
+								trap 'trap "exit 130" INT; TRAP_WEDIT=1 TRAP_EDIT=1; ((MTURN)) || tty_sanityf || exit 130; ((!OPTEXIT)) || exit 130;' INT;
+								set -- "$REPLY"; break;;  #IPC#
 							*) 	((OPTX>1)) && OPTX=; BAD_RES=;
 								SKIP_SH_HIST= XSKIP= PREPEND= REPLY_CMD_DUMP= REPLY_CMD=;
 								((${#PREPEND})) && echo '[buffer clear]' >&2;
@@ -8528,6 +9043,7 @@ else
 					0) 	((BAD_RES && !WAPPEND)) || ((TRAP_WEDIT)) ||
 						if ((RESUBW)) || recordf "$FILEINW"
 						then
+							((RESUBW)) || cache_copyf "$FILEINW" "$FILEINW_DEF";  #IPC# restoration code needs this
 							is_amodelf "$MOD" && { 	echo >&2; _sysmsgf 'Transcription:' 'generating..' ;}
 							((WAPPEND)) && ((${#REPLY})) &&  #make sure not to lose last user input!
 								((${#REPLY_OLD} != ${#REPLY})) && REPLY_OLD=$REPLY;
@@ -8749,8 +9265,8 @@ else
 							BAD_RES=;
 							cmdf /resubmit;
 							set --; continue 2;;
-						0) 	BAD_RES=; :;
-							trap 'trap "exit" INT; TRAP_WEDIT=1 TRAP_EDIT=1; ((MTURN)) || tty_sanityf || exit; ((!OPTEXIT)) || exit;' INT;;  #yes
+						0) 	BAD_RES= ;  #yes
+							trap 'trap "exit 130" INT; TRAP_WEDIT=1 TRAP_EDIT=1; ((MTURN)) || tty_sanityf || exit 130; ((!OPTEXIT)) || exit 130;' INT;;
 						*) 	((${#PREPEND})) && echo '[buffer clear]' >&2;
 							REPLY= PREPEND= XSKIP= REPLY_CMD_DUMP= REPLY_CMD= SKIP_SH_HIST= BAD_RES=;
 							set -- ;break;;  #no
@@ -8827,7 +9343,7 @@ else
 
 					_sysmsgf "System Prompt: $v";
 					var="${INSTRUCTION:-${GINSTRUCTION:-$INSTRUCTION_OLD}}";
-					((${#var})) && _sysmsgf 'INSTRUCTION:' "\`${var:0:8192}$( ((${#var}>8192)) && echo '[..]' )'" 2>&1 | foldf >&2;
+					((${#var})) && _sysmsgf 'INSTRUCTION:' "\`\`${var:0:8192}$( ((${#var}>8192)) && echo '[..]' )''" 2>&1 | foldf >&2;
 					;;
 				#::)  #unset system prompts
 				#	#syntax exceptions
@@ -8859,10 +9375,10 @@ else
 					if ((${#INSTRUCTION}+${#GINSTRUCTION}))
 					then
 						var="${INSTRUCTION:-$GINSTRUCTION}";
-						_sysmsgf 'INSTRUCTION:' "\`${var:0:8192}$( ((${#var}>8192)) && echo '[..]' )'" 2>&1 | foldf >&2;
+						_sysmsgf 'INSTRUCTION:' "\`\`${var:0:8192}$( ((${#var}>8192)) && echo '[..]' )''" 2>&1 | foldf >&2;
 					elif ((ANTHROPICAI && ${#INSTRUCTION_OLD}))
 					then
-						_sysmsgf 'INSTRUCTION:' "\`${INSTRUCTION_OLD:0:8192}$( ((${#INSTRUCTION_OLD}>8192)) && echo '[..]' )'" 2>&1 | foldf >&2;
+						_sysmsgf 'INSTRUCTION:' "\`\`${INSTRUCTION_OLD:0:8192}$( ((${#INSTRUCTION_OLD}>8192)) && echo '[..]' )''" 2>&1 | foldf >&2;
 					fi;
 					;;
 				:*|*)  #prepend to user prompt
@@ -8927,6 +9443,12 @@ else
 			  esac
 			  set -- "${*}${*:+${REPLY_CMD_DUMP:+${NL}${NL}}}${REPLY_CMD_DUMP}";
 			  REC_OUT="${*}";
+
+			  #record cmd media in history, request reads them from MEDIA_CMD
+			  ((MTURN)) && for var in "${MEDIA_CMD[@]}"
+			  do 	[[ $var = *\ * ]] && [[ $var != *\\\ * ]] && var=${var// /\\ };
+				REC_OUT="$REC_OUT $var" REPLY="$REPLY $var";
+			  done; var=;
 			else
 			  SKIP=1 EDIT=1 XSKIP= REPLY_CMD_DUMP= REPLY_CMD=;
 			  set --; continue 1;  #edit orig input
@@ -8936,13 +9458,18 @@ else
 		#and test the return code, however code must be reviewed in other places.
 		elif is_visionf "$MOD" || is_amodelf "$MOD"
 		then
+			MEDIA=(); MEDIA_IND=();  #rebuilt from the prompt on every pass
 			media_pathf "$1";
-			((MTURN)) &&
+			((MTURN)) && ((${#MEDIA_CMD[@]})) && {
 			for var in "${MEDIA_CMD[@]}"
 			do 	[[ $var = *\ * ]] && [[ $var != *\\\ * ]] && var=${var// /\\ };  #escape spaces
 				REC_OUT="$REC_OUT $var" REPLY="$REPLY $var";
 				set -- "$* $var";
-			done; var=;
+			done;
+			#cmd media now live in the prompt text: hand them over, re-parsed on resubmit
+			MEDIA=("${MEDIA[@]}" "${MEDIA_CMD[@]}"); MEDIA_IND=("${MEDIA_IND[@]}" "${MEDIA_CMD_IND[@]}");
+			MEDIA_CMD=(); MEDIA_CMD_IND=();
+			}; var=;
 		else 	unset SUFFIX PREFIX;
 		fi;
 		((TRAP_EDIT)) && continue;
@@ -8967,6 +9494,34 @@ else
 			REPLY_OLD="${REPLY_TRANS}${REPLY_TRANS:+${REPLY:+ }}${REPLY}";
 			REC_OUT="${REPLY_TRANS}${REPLY_TRANS:+${REC_OUT:+ }}${REC_OUT}";
 		fi
+
+		#checksum check I
+		while ckpointf ed; ret=$?
+			((ret>0))
+		do  case "${ret:-0}" in
+		      202) exit 202;;
+		      200) if sessionf /fork
+		          then  break 1;
+		          else  continue 1;
+		          fi;;
+		      199) set -- ;  #edit prompt
+		          ((${#REPLY_CMD})) && REPLY=$REPLY_CMD;
+		          SKIP_SH_HIST= REPLY_CMD_DUMP= ;
+		          SKIP=1 EDIT=1 WSKIP= JUMP= OPTAWE= ;
+		          continue 2;;
+		      2|1) if ((ret==2))
+		          then  _warmsgf 'Err:' "Cannot read history file -- $FILECHAT";
+		          else  _warmsgf 'Err:' 'Cannot read checkpoint choice';
+		          fi; set -- ;  #edit prompt on errors
+		          ((${#REPLY_CMD})) && REPLY=$REPLY_CMD;
+		          SKIP_SH_HIST= REPLY_CMD_DUMP= ;
+		          SKIP=1 EDIT=1 WSKIP= JUMP= OPTAWE= ;
+		          _printbf '[wait]' >&2; read_charf -t 6 >/dev/null; _printbf '      ' >&2;
+		          continue 2;;
+		      0)  break 1;;
+		      #*) exit 1;;
+		    esac;
+		done; ret= ;
 
 		((MTURN+OPTRESUME)) &&
 		if ((EPN==6||EPN==12));
@@ -9081,6 +9636,7 @@ $(
 )
 $BLOCK
 $STREAM_OPT $OPTT_OPT $OPTP_OPT $OPT_REPEAT_OPT $OPT_MINP_OPT
+$XAI_GUIDELINES_OPT
 \"model\": \"$MOD\"${BLOCK_CMD:+,$NL}${BLOCK_CMD}${BLOCK_USR:+,$NL}${BLOCK_USR}
 }"
 	#note: responses api stream_options and reasoning_effort are different from completions api!
@@ -9229,7 +9785,7 @@ $(
   then
     if ((EPN==6||EPN==12)) && ((${#INSTRUCTION_OLD})) && ((ANTHROPICAI_CACHE_CONTROL_DISABLE<=0))
     then
-      echo "\"system\": [ { \"type\": \"text\", \"text\": \"$(escapef "$INSTRUCTION_OLD")\", \"cache_control\": {\"type\": \"ephemeral\"} } ],";
+      echo "\"system\": [ { \"type\": \"text\", \"text\": \"$(escapef "$INSTRUCTION_OLD")\", \"cache_control\": {\"type\": \"ephemeral\"${ANTHROPICAI_CACHE_CONTROL_TTL:+, \"ttl\": \"${ANTHROPICAI_CACHE_CONTROL_TTL:-5m}\"} } } ],";
     elif ((EPN==6||EPN==12)) && ((${#INSTRUCTION_OLD}))
     then
       echo "\"system\": \"$(escapef "$INSTRUCTION_OLD")\",";
@@ -9240,15 +9796,12 @@ $BLOCK $OPTSUFFIX_OPT
 $OPT_REPEAT_OPT $OPT_MINP_OPT
 $STREAM_OPT $OPTA_OPT $OPTAA_OPT $OPTP_OPT $OPTKK_OPT
 $OPTT_OPT $OPTSEED_OPT $OPTN_OPT $OPTSTOP
+$XAI_GUIDELINES_OPT
 \"model\": \"$MOD\"${BLOCK_CMD:+,$NL}${BLOCK_CMD}${BLOCK_USR:+,$NL}${BLOCK_USR}
 }"
 		fi
 
 		(( (OPTC+RESPONSES_API) || (STURN && (EPN==6||EPN==12) ) )) && echo >&2;
-
-		#request and response prompts
-		SECONDS_REQ=${EPOCHREALTIME:-$SECONDS} SECONDS_REQ=${SECONDS_REQ/,/.}
-		((OLLAMA)) && base_url=$BASE_URL BASE_URL=$OLLAMA_BASE_URL;
 
 		#move cursor to the end of user input in previous line
 		if test_cmplsf && ((!JUMP))
@@ -9273,9 +9826,14 @@ $OPTT_OPT $OPTSEED_OPT $OPTN_OPT $OPTSTOP
 			var=$OPTFOLD;
 		fi
 		((TRAP_EDIT)) && continue;
-		trap "exit" INT;
+		trap 'exit 130' INT;
 		TRAP_WEDIT= TRAP_EDIT= REPLY_CMD_DUMP=;
 
+		#request and response prompts
+		SECONDS_REQ=${EPOCHREALTIME:-$SECONDS} SECONDS_REQ=${SECONDS_REQ/,/.}
+		((OLLAMA)) && base_url=$BASE_URL BASE_URL=$OLLAMA_BASE_URL;
+
+		#request
 		if ((${#BLOCK}>96000))  #96KB
 		then 	buff="${FILE%.*}.block.json"
 			printf '%s\n' "$BLOCK" >"$buff"
@@ -9492,25 +10050,35 @@ $OPTT_OPT $OPTSEED_OPT $OPTN_OPT $OPTSTOP
 			BAD_RES= PSKIP=;
 			((${#tkn[@]}>1 || STREAM)) && ((${#ans})) && ((MTURN+OPTRESUME))
 		then
-			#checksum check
-			if CKSUM=$(cksumf "$FILECHAT")
-				[[ $CKSUM != "${CKSUM_OLD:-$CKSUM}" ]] && ((!BREAK_SET || OPTRESUME))
-			then
-				while Color200=${NC} _warmsgf \
-				'Err: History file modified'$'\n' 'Fork session? [Y]es/[n]o/[h]ist_file/[i]gnore_all ' ''
-				do case "$(read_charf)" in
-					[EeHh]) cmdf -H;;
-					[IiGg]) CKSUM= CKSUM_OLD=; function cksumf { 	: ;}; break;;
-					[AaNnOoQq]|$'\e') :; break;;
-					*) sessionf /copy "$FILECHAT" && break;;
-				esac; done;
-			fi
-
-
 			#prepare answer string
 			ANS_OLD="$(unescapef "$ans")"
 			ans="${A_TYPE##$SPC1}${ans}"
 			((${#SUFFIX})) && ans="${ans}$(escapef "${SUFFIX}")" ANS_OLD="${ans}${SUFFIX}"
+
+			#checksum check II
+			while ckpointf; ret=$?
+				((ret>0))
+			do  case "${ret:-0}" in
+			      202) exit 202;;
+			      200) if sessionf /fork
+			          then  break 1;
+			          else  continue 1;
+			          fi;;
+			      199|2|1) case "${ret:-0}" in
+			          199) _warmsgf 'Err:' 'Cannot edit user prompt at this point';;
+			          2)  _warmsgf 'Err:' "Cannot read history file -- $FILECHAT";;
+			          1)  _warmsgf 'Err:' 'Cannot read checkpoint choice';;
+			          esac;  #errors
+			          _printbf '[wait]' >&2; read_charf -t 6 >/dev/null; _printbf '      ' >&2;
+			          [[ -r $FILECHAT && -s $FILECHAT ]] || exit 1;
+			          if sessionf /fork
+			          then  break 1;
+			          else  continue 1;
+			          fi;;
+			      0)  break 1;;
+			      #*) exit 1;;
+			    esac;
+			done; ret= ;
 
 			#prepare token arithmetics
 			((MAX_PREV>0)) || MAX_PREV=;
@@ -9521,7 +10089,7 @@ $OPTT_OPT $OPTSEED_OPT $OPTN_OPT $OPTSTOP
 			((BREAK_SET)) && _break_sessionf;
 
 			#system
-			if ((ANTHROPICAI && (EPN==6||EPN==12) && BREAK_SET && ${#INSTRUCTION_OLD}))
+			if ((ANTHROPICAI && (EPN==6||EPN==12) && (BREAK_SET || INSTRUCTION_RESET) && ${#INSTRUCTION_OLD}))
 			then
 			    push_tohistf "$(escapef ":$INSTRUCTION_OLD")" $( ((MAIN_LOOP)) || echo $TOTAL_OLD )
 			elif ((${#INSTRUCTION}+${#GINSTRUCTION}))
@@ -9542,6 +10110,7 @@ $OPTT_OPT $OPTSEED_OPT $OPTN_OPT $OPTSTOP
 			  "${tkn[3]}" \
 			  || OPTC= RESPONSES_API= OPTRESUME= OPTCMPL= MTURN=;
 
+			((MTURN+OPTRESUME)) && ckmarkf;
 
 		# Deduct or include cached_tokens in input_tokens?
 		# Are cached_tokens included in input_tokens?  #table 2
@@ -9602,8 +10171,8 @@ $OPTT_OPT $OPTSEED_OPT $OPTN_OPT $OPTSTOP
 
 			((OPTW)) && RESUBW=1 TRAP_WEDIT=1;
 			((${#REPLY_CMD})) && REPLY=$REPLY_CMD;
-			BAD_RES=1 SKIP=1 EDIT=1 CKSUM_OLD=;
-			unset PSKIP JUMP REGEN REPLY_CMD INT_RES MEDIA  MEDIA_IND  MEDIA_CMD_IND SUFFIX OPTE BLOCK_CMD OPTAWE;
+			BAD_RES=1 SKIP=1 EDIT=1;
+			unset PSKIP JUMP REGEN REPLY_CMD INT_RES MEDIA MEDIA_IND SUFFIX OPTE BLOCK_CMD OPTAWE;
 			set --; continue;
 		fi;
 		((MEDIA_IND_LAST = ${#MEDIA_IND[@]} + ${#MEDIA_CMD_IND[@]}));
@@ -9640,29 +10209,30 @@ $OPTT_OPT $OPTSEED_OPT $OPTN_OPT $OPTSTOP
 			SLEEP_WORDS=$(wc -w <<<"${ans}");
 			((STREAM)) && ((SLEEP_WORDS=(SLEEP_WORDS*2)/3));
 			((++SLEEP_WORDS));
-		elif ((OPTZ)) && is_amodelf "$MOD"
+		elif ((OPTZ)) && is_amodelf "$MOD" && {
+			var=$(set_fnamef "${FILEOUT_TTS%.*}.${OPTZ_FMT}") ||
+			  ! _warmsgf 'Err:' "Cannot assign valid filename for TTS";
+			}
 		then
+			FILEOUT_TTS=$var;
 			_sysmsgf 'TTS:' 'Wrapping PCM in WAV...';
-			FILEOUT_TTS=$(
-			  ((MULTIMODAL>1)) && OPTZ_FMT="pcm";  #audio-model preview
-			  set_fnamef "${FILEOUT_TTS%.*}.${OPTZ_FMT}");
 
 			jq -r '(.choices|.[0]?|.message.audio.data)//(.choices|.[0]?|.delta.audio.data)//empty' "$FILE" |
-			{ 	base64 -d || base64 -D ;} >"$FILEOUT_TTS" || rm -vf "$FILEOUT_TTS" >&2;
+			{ 	base64 -d || base64 -D ;} >"$FILEOUT_TTS" || rm -v -- "$FILEOUT_TTS" >&2;
 
-			var="${FILEOUT_TTS%.*}.wav";
-			if [[ -s $FILEOUT_TTS ]] && case "$OPTZ_FMT" in pcm16|pcm|raw) 	:;; *) 	false;; esac
+			if [[ -s $FILEOUT_TTS ]] && case "$OPTZ_FMT" in pcm16|pcm|raw) 	:;; *) 	false;; esac &&
+				var=$(set_fnamef "${FILEOUT_TTS%.*}.wav")
 			then
 				if command -v ffmpeg >/dev/null 2>&1
-				then 	ffmpeg -hide_banner -f s16le -ar 24000 -ac 1 -i "$FILEOUT_TTS" "$var";
+				then 	ffmpeg -y -hide_banner -f s16le -ar 24000 -ac 1 -i "$FILEOUT_TTS" "$var";
 				elif command -v sox >/dev/null 2>&1
-				then 	sox -r 24000 -b 16 -e signed-integer -c 1 -L -t raw "$FILEOUT_TTS" "$var";
+				then 	sox -r 24000 -b 16 -e signed-integer -c 1 -L -t raw "$FILEOUT_TTS" "$var";  #--clobber
 				elif command -v lame >/dev/null 2>&1
 				then 	lame --decode -r -m m -s 24 --bitwidth 16 --little-endian --signed "$FILEOUT_TTS" "$var";
 				#elif command -v ecasound >/dev/null 2>&1
 				#then 	ecasound -f:s16_le,1,24000 -i "$FILEOUT_TTS" -o "$var";  #.raw only
 				else 	false;
-				fi >/dev/null 2>&1 || ! _warmsgf 'Err:' 'ffmpeg/sox/lame -- pcm to wav';
+				fi >/dev/null 2>&1 || { [[ ! -e "$var" ]] || rm -f -- "$var"; ! _warmsgf 'Err:' 'ffmpeg/sox/lame -- pcm to wav' ;}
 
 				[[ -s $var ]] && FILEOUT_TTS=$var;
 				[[ ! -e $var ]] || du -h "$var" >&2 2>/dev/null || _sysmsgf 'TTS File:' "${var/"$HOME"/"~"}";
@@ -9691,16 +10261,16 @@ $OPTT_OPT $OPTSEED_OPT $OPTN_OPT $OPTSTOP
 							n=-1 var=; break 1;;
 						esac;
 					fi; ((n)) || echo >&2;
-				done; _clr_lineupf 19;  #!#
+				done; _clr_lineupf $((7+1+11));  #!#
 				((n<0)) && [[ ${var:0:512} != *[!$IFS]* ]] && break;
 
 				if [[ -s $FILEOUT_TTS ]]
 				then 	m=0; cmdf /replay;
-				else 	rm -vf -- "$FILEOUT_TTS";
+				else 	[[ ! -e $FILEOUT_TTS ]] || rm -v -- "$FILEOUT_TTS" >&2;
 					_warmsgf 'Err:' 'audio-model output' $'\n\n';
 				fi
 			done; unset RET_APRF ok var m n;
-		elif ((OPTZ))
+		elif ((OPTZ)) && ! is_amodelf "$MOD"
 		then
 			ans=${ans:2};
 			#detect and remove possible markdown from $ans to avoid some tts glitches
@@ -9713,7 +10283,7 @@ $OPTT_OPT $OPTSEED_OPT $OPTN_OPT $OPTSTOP
 			#tts input must be escaped
 			trap '' INT;
 			ttsf "${ZARGS[@]}" "${ans_tts:-$ans}";
-			trap 'exit' INT;
+			trap 'exit 130' INT;
 		fi
 		if ((OPTW))
 		then 	#whisper auto context for better transcription / translation
@@ -9742,7 +10312,8 @@ fi
 #   %%   %%  % %%  %   %%  %% "% %%      %%        %% %%  %    /a\  /i\  
 #   %%=% %%  % %%  %   %%  %%==% %%      %%  %% %==%% %%  %  ,<___><___>.
 
-## set -x; shopt -s extdebug; PS4=$'\n''$EPOCHREALTIME:$LINENO: ';  # Debug performance by line
-## shellcheck -S warning -e SC2034,SC1007,SC2207,SC2199,SC2145,SC2027,SC1007,SC2254,SC2046,SC2124,SC2209,SC1090,SC2164,SC2053,SC1075,SC2068,SC2206,SC1078,SC2128,SC2221,SC2222  ~/bin/chatgpt.sh
+## bash -O extglob -n chatgpt.sh
+## set -x; shopt -s extdebug; PS4=$'\n''$EPOCHREALTIME:$LINENO: ';  #debug performance by line
+## shellcheck -S warning -e SC2034,SC1007,SC2207,SC2199,SC2145,SC2027,SC1007,SC2254,SC2046,SC2124,SC2209,SC1090,SC2164,SC2053,SC1075,SC2068,SC2206,SC1078,SC2128,SC2221,SC2222 chatgpt.sh
 
-# vim: set syntax=sh sync minlines=180
+# vim: set syntax=sh sync minlines=256
