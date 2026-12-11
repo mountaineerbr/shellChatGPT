@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # chatgpt.sh -- Shell Wrapper for ChatGPT/STT/TTS and LLM Providers
-# v0.138  dec/2026  by mountaineerbr  GPL+3
+# v0.138.1  dec/2026  by mountaineerbr  GPL+3
 set -o pipefail; shopt -s extglob checkwinsize cmdhist lithist histappend;
 ((COLUMNS>8)) || COLUMNS=80; ((LINES>4)) || LINES=24; export COLUMNS LINES;
 
@@ -20,10 +20,10 @@ MOD="gpt-3.5-turbo-instruct"
 # Chat cmpls model
 MOD_CHAT="${MOD_CHAT:-gpt-6.2-astra}"
 MOD_CHAT_DEF=$MOD_CHAT
-MOD_AUDIO="${MOD_AUDIO:-whisper-1}"  #gpt-4o-mini-transcribe
+MOD_AUDIO="${MOD_AUDIO:-whisper-1}"
 # Speech model (TTS)
-MOD_SPEECH="${MOD_SPEECH:-gpt-4o-mini-tts}"  #tts-1
-# TTS model instruction (e.g. gpt-4o-tts)
+MOD_SPEECH="${MOD_SPEECH:-gpt-4o-mini-tts}"  #deprecated
+# TTS model instruction
 #INSTRUCTION_SPEECH=
 # LocalAI model
 MOD_LOCALAI="${MOD_LOCALAI:-${LOCALAI_MODEL:-phi-4}}"
@@ -210,7 +210,7 @@ FILEOUT_TTS_DEF=$FILEOUT_TTS
 USRLOG="${OUTDIR%/}/${FILETXT##*/}"
 HISTFILE="${CACHEDIR%/}/history_bash"
 HISTCONTROL=erasedups:ignoredups
-SAVEHIST=$HISTSIZE HISTTIMEFORMAT='%F %T '
+HISTTIMEFORMAT='%F %T '
 
 }
 set_pathsf;
@@ -239,7 +239,7 @@ I_TYPE="\\[[Ii][Nn][Ss][Ee][Rr][Tt]\\]"
 # Globs
 SPC="*([$IFS])"
 SPC1="*(\\\\[ntrvf]|[$IFS])"
-NL=$'\n' BS=$'\b'
+NL=$'\n' BS=$'\b' CR=$'\r' EC=$'\e' TAB=$'\t' BEL=$'\a'
 
 UAG='user-agent: Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36'  #Chrome on Android
 PLACEHOLDER='sk-CbCCb0CC0bbbCbb0CCCbC0CbbbCC00bC00bbCbbCbbbCbb0C'
@@ -1017,7 +1017,7 @@ function update_litellm_specs
 {
 	typeset cache_file="$1"
 	typeset now ts url tmp
-	now=$(printf '%(%s)T' -1 || date +%s)
+	now=$(timef)
 	ts=$(get_file_mtime "$cache_file")
 	tmp="${cache_file}.tmp.$$.${BASHPID:-$$}"
 	url="https://raw.githubusercontent.com/BerriAI/litellm/refs/heads/main/model_prices_and_context_window.json"
@@ -1037,13 +1037,16 @@ get_model_context_limit_helper()
 {
  	((MODEL_SPECS_DISABLE<1)) || return;
  	((MODEL_SPECS_DISABLE<=0 && LITELLM_MODEL_SPECS_DISABLE>=0)) || return;
+	set -f;
 
 	if [[ -s "$FILESPECS" ]] &&
 		t=( $(grep -F -i -e "${1}"$'\t'"${2}"$'\t' -- "$FILESPECS" | sed -n '$ p') ) && ((${#t[@]}))
 	then
 		tkn=${t[${#t[@]}-1]};
 		skip_rec=1;
+		set +f; :;
 	else
+		set +f;
 		! :;
 	fi
 }
@@ -1487,10 +1490,10 @@ function block_printf
 function new_prompt_confirmf
 {
 	typeset REPLY extra opth
-	((COLUMNS>80)) && opth=", [?]"
 	case \ $*\  in 	*\ ed\ *) extra=", te[x]t_ed";; esac;
 	case \ $*\  in 	*\ whisper\ *) 	((OPTW)) && extra="${extra}, [W]hsp_append, [w]hsp_off, w[h]sp_retry";; esac;
 	case \ $*\  in 	*\ abort\ *) extra="${extra}, [a]bort";; esac;
+	((COLUMNS>80 || 8+1+39+${#extra}+16+1>COLUMNS)) && opth=", [?]"  #!# #hints
 
 	_sysmsgf 'Confirm?' "[Y]es, [n]o, [e]dit, m[u]ltiline, [c]at${extra}, [r]edo, [/]cmd${opth} " ''
 	REPLY=$(read_charf); _clr_lineupf $((8+1+39+${#extra}+16+${#opth}+1+${#REPLY}))  #!#
@@ -2002,7 +2005,8 @@ function set_histf
 			((com)) && stringc=$(sed 's/\\n/\\n# /g' <<<"${rest}${stringc}") rest= com=
 
 			HIST="${rest}${stringc}${nl}${HIST}"
-			stringd=$(fmt_ccf "${stringc}" "${role}") && ((${#HIST_C}&&${#stringc})) && stringd=${stringd},${NL};
+			stringd=$(fmt_ccf "${stringc}" "${role}") &&
+				((${#HIST_C} && ${#stringc})) && stringd+=",${NL}";
 
 			((GOOGLEAI)) && {
 			  case "$role" in system)
@@ -2057,7 +2061,7 @@ function hist_lastlinef
 #little slow with big tsv files
 function grep_usr_lastlinef
 {
-	unescapef "$(tail -n 64 -- "$FILECHAT" | grep -F -e $'\t"'${Q_TYPE//$SPC1} | grep -v -e '^[[:space:]]*#' | hist_lastlinef)"
+	unescapef "$(tail -n 64 -- "$FILECHAT" | grep -F -e $'\t"'"${Q_TYPE//$SPC1}" | grep -v -e '^[[:space:]]*#' | hist_lastlinef)"
 }
 
 #print to history file
@@ -2080,14 +2084,19 @@ function push_tohistf
 	printf '%s%.22s\t%d\t"%s"\n' "$INT_RES" "${time:-$3}" "${token:-$2}" "${string:-${Q_TYPE##$SPC1}}" >> "$FILECHAT"
 }
 
-function datef
+function timef
 {
-	printf "%(${TIME_ISO8601_FMT})T\\n" -1 || date +"${TIME_ISO8601_FMT}";
+	printf "%(${1:-%s})T\\n" -1 || date +"${1:-%s}";
 }
 
-function date2f
+function datef
 {
-	printf "%(${TIME_RFC5322_FMT})T\\n" -1 || date +"${TIME_RFC5322_FMT}";
+	timef "${@:-${TIME_ISO8601_FMT:-}}";
+}
+
+function date_rfcf
+{
+	timef "${@:-${TIME_RFC5322_FMT:-}}";
 }
 
 #calculate token preview
@@ -2104,10 +2113,11 @@ function token_prevf
 #send to tiktoken coproc
 function send_tiktokenf
 {
-	kill -0 $COPROC_PID 2>/dev/null || return
-	{ 	((${#1})) && printf '%s' "${1}" | LC_ALL=C  tr '\n' '\t';
-		printf '\n';
-	} >&"${COPROC[1]}"
+	[[ -n ${COPROC_PID:-} && -n ${COPROC[1]:-} ]] &&
+	kill -0 $COPROC_PID 2>/dev/null || return 1;
+
+	LC_ALL=C awk '{printf "%s%s", sep, $0; sep="\\n"} END {print ""}' \
+	<<<"${1}" >&"${COPROC[1]}";
 }
 
 #get from tiktoken coproc
@@ -2159,7 +2169,7 @@ function _tiktokenf
 	typeset str tkn wc
 
 	# 1 TOKEN ~= 4 CHARS IN ENGLISH
-	#str="${1// }" str="${str//[$'\t\n']/xxxx}"
+	#str="${1// }" str=${str//[$'\t\n']/xxxx}
 	#str="${str//\\[ntrvf]/xxxx}" tkn=$((${#str}/4))
 
 	# 1 TOKEN ~= ¾ WORDS
@@ -2938,10 +2948,12 @@ function cmdf
 			{ 	((CMD_ENV==200)) || CMD_ENV=200 cmdf -H 10; return ;}  #fallback
 			;;
 		-HH|-HHH*|HH|HHH*)
+			typeset HIST="" HIST_C="";
 			[[ $* = ?(-)HHH* ]] && typeset OPTHH=3
 
 			#this trap may not work reliably but is better than nothing
 			trap "trap 'exit 130' INT; printf \"\n[abort]\n\" >&2; return 130;" INT;
+
 			Q_TYPE="\\n${Q_TYPE}" A_TYPE="\\n${A_TYPE}" \
 			  MOD= OLLAMA= TKN_PREV= MAX_PREV= OPTHH=${OPTHH:-1} set_histf;
 
@@ -3687,7 +3699,8 @@ function cmdf
 			esac; return;
 			;;
 		save*|\#*)
-			shell_histf "${*##@(save|\#)*([$IFS])}"; history -a;
+			shell_histf "${*##@(save|\#)*([$IFS])}";
+			[[ -n $HISTFILE ]] && [[ -n $BASH_VERSION ]] && history -a;
 			((${#1})) && cmdmsgf 'Shell' 'Prompt added to shell history!';
 			REPLY= EDIT= SKIP_SH_HIST=;
 			;;
@@ -3696,8 +3709,8 @@ function cmdf
 			set -- "$TRIM";
 
 			if [[ ${1:0:320} = *[!$IFS]* ]]
-			then 	bash -i -c "$1"$'\nexit'
-			else 	bash -i
+			then 	HISTFILE= bash -i -c "$1"$'\nexit'
+			else 	HISTFILE= bash -i
 			fi  </dev/tty  >&2;  #>/dev/tty
 			;;
 		shell*|sh*)
@@ -3707,8 +3720,8 @@ function cmdf
 			[[ -n $* ]] || set --; xskip=1;
 			while :
 			do 	trap 'trap "-" INT' INT;  #disable trap for one <CTRL-C>#
-				var=$(trap "-" INT;
-				BASH_ENV= bash --norc --noprofile ${@:+-c} "${@}" </dev/tty |
+				var=$(trap "-" INT; unset BASH_ENV HISTFILE;
+				bash --norc --noprofile ${@:+-c} "${@}" </dev/tty |
 				if ((NO_SH_ECHO)); then cat; else tee >(cat >&2); fi);
 
 				RET=$?; ((RET)) && _warmsgf "ret code:" "$RET";
@@ -4404,7 +4417,8 @@ function edf
 	#((OPTC)) && rest="${RESTART-$Q_TYPE}" || rest="${RESTART}"; rest="$(_unescapef "$rest")";
 
 	if ((CHAT_ENV)) && ((MTURN+OPTRESUME))  #G#
-	then 	MAIN_LOOP=1 Q_TYPE="\\n${Q_TYPE}" A_TYPE="\\n${A_TYPE}" MOD= \
+	then 	typeset HIST="" HIST_C="";
+		MAIN_LOOP=1 Q_TYPE="\\n${Q_TYPE}" A_TYPE="\\n${A_TYPE}" MOD= \
 		  OLLAMA= TKN_PREV= MAX_PREV= OPTHH=1 set_histf  #"${rest}${*}"
 	fi
 
@@ -4417,7 +4431,7 @@ function edf
 		var= ;
 	fi;
 
-	pre="${instruction}${instruction:+$'\n\n'}""$(unescapef "$HIST")""${PREPEND:+$'\n\n'}${PREPEND}"
+	pre="${instruction}"${instruction:+$'\n\n'}"$(unescapef "$HIST")"${PREPEND:+$'\n\n'}"${PREPEND}"
 
 	((${#PREPEND})) ||
 	if ((${#instruction}==${#pre}-2)) || ((${#INSTRUCTION_OLD}==${#pre}-2)) ||
@@ -4581,6 +4595,19 @@ function fix_dotf
 	[[ \$$1 = .[0-9]* ]] && $1=0\$${1};
 	[[ \$$1 = *[0-9]. ]] && $1=\${${1}}0;
 	[[ \$$1 = -.[0-9]* ]] && $1=-0\${${1}:1}";
+}
+
+#try to fix bash extended history file
+function fix_bash_histf
+{
+	sed -i -e $'1i\\\n'"#$(timef)"$'\\\ntrue\n' "${1}";
+}
+
+#check whether bash history file starts with a valid timestamp marker
+function check_bash_histf
+{
+	typeset head
+	IFS= read -r head <"${1}" && [[ "$head" = '#'[0-9]* ]]
 }
 
 #minify json
@@ -4925,7 +4952,7 @@ function media_pathf
 			  [[ ${var:0:1}${var:${#var}-1} = *["'"\"?!%\&\#\;:,=-]* ]] ||
 			  [[ $var != *[[:alnum:]][/.][[:alnum:]]* ]] || [[ ${1:0:128} = "${var:0:128}"* ]] || {
 			  var="${var:0: COLUMNS-25}$([[ -n ${var: COLUMNS-25} ]] && printf '\b\b\b%s' ...)";
-			  _warmsgf 'multimodal: invalid --' "\`\`${var//$'\t'/ }''";
+			  _warmsgf 'multimodal: invalid --' "\`\`${var//${TAB}/ }''";
 			}
 
 			break;
@@ -5054,7 +5081,7 @@ function is_txturl
 	((${#1}>1024+256)) && set -- "${1: ${#1}-1024-256}"
 
 	#last line, last file only  #L#
-	INDEX=256 trim_lrf "${1##*$'\n'}" "$SPC";
+	INDEX=256 trim_lrf "${1##*${NL}}" "$SPC";
 	set -- "$TRIM";
 	[[ "$1" = \~\/* ]] && set -- "$HOME/${1:2}";
 
@@ -5235,8 +5262,8 @@ function foldf
 			  text="$r" result=""
 			  while [[ "$text" = *$'\e'*[mG]* ]]
 			  do
-			    result="${result}${text%%$'\e'*}"
-			    text="${text#*$'\e'*[mGa-zA-Z]}"
+			    result=${result}${text%%$'\e'*}
+			    text=${text#*$'\e'*[mGa-zA-Z]}
 			  done
 			  r="${result}${text}"
 			}
@@ -5385,15 +5412,15 @@ function set_optsf
 				*gemini-[3-9]*)
 
 				case "$model" in
-					*[:-]high|*[:-]medium|*[:-]low|*[:-]minimal|*[:-]none)
+					*[:-]xhigh|*[:-]high|*[:-]medium|*[:-]low|*[:-]minimal|*[:-]none)
 						REASON_EFFORT=${MOD##*[:-]} MOD=${MOD%[:-]*};;
 				esac;;
 			esac;
 
 			((MOD_THINK)) || {
 				case "$REASON_EFFORT" in
-					high|medium|low|minimal|none|'') 	:;;
-					*[!0-9-]*) 	_warmsgf 'Warning:' "reasoning_level must be high, medium, low, minimal, or none -- $REASON_EFFORT";;
+					xhigh|high|medium|low|minimal|none|'') 	:;;
+					*[!0-9-]*) 	_warmsgf 'Warning:' "reasoning_level must be xhigh, high, medium, low, minimal, or none -- $REASON_EFFORT";;
 				esac;
 				#Gemini thinking levels:
 				#gemini-3-pro: low, high
@@ -5424,8 +5451,8 @@ function set_optsf
 		grok-3-mini*|grok-3*|grok-[4-9]*|grok-[4-9]*-fast-reasoning|grok-[4-9]*-mini-reasoning|\
 		qwen[3-9]*-thinking*)
 
-			case "$model" in
-				*[:-]xhigh|*[:-]high|*[:-]medium|*[:-]low|*[:-]minimal|*[:-]none)
+			case "$model" in  #some model names end with "-max"
+				  *[:]max|*[:-]xhigh|*[:-]high|*[:-]medium|*[:-]low|*[:-]minimal|*[:-]none)
 					REASON_EFFORT=${MOD##*[:-]} MOD=${MOD%[:-]*};;
 			esac;
 			#IPC# Beware of model names such as mistral-medium (non-reasoning)
@@ -7093,7 +7120,7 @@ do 	_spinf 	#grep session with user regex
 			then 	if ((!ok))
 				then 	sopt= ;
 					[[ $regex = -?* ]] && sopt="${regex%% *}" regex="${regex#* }";
-					((${#regexb})) || regexb="${regex//\"/\\\\\"}" regexb="${regexb//$'\t'/\\\\t}";
+					((${#regexb})) || regexb="${regex//\"/\\\\\"}" regexb=${regexb//$'\t'/\\\\t};
 					[[ "$regex" = "$regexb" ]] && regexb=;
 
 					grep $sopt "${regex}" <<<" " >/dev/null  #test user syntax
@@ -7398,7 +7425,8 @@ function cleanupf
 	SCRIPT_NAME=${TERM%%-*} set_titlef "";
 
 	#flush entries not yet appended by the main loop
-	((CHAT_ENV && (MTURN+OPTRESUME) )) && history -a;
+	((CHAT_ENV && (MTURN+OPTRESUME) )) &&
+	[[ -n $HISTFILE ]] && [[ -n $BASH_VERSION ]] && history -a;
 
 	((!${#PIDS[@]})) || {
 	for pid in ${PIDS[@]}
@@ -7426,19 +7454,20 @@ function cleanupf
 	done;
 
 	#orphans of dead instances (crash, kill -9)
-	now=$(printf '%(%s)T' -1 || date +%s);
+	now=$(timef);
 
 	for cache in "${CACHEDIR%/}"/*.tmp.+([0-9])?(.*)  "${FILELITELLM}".tmp  \
 		"${FILE_DEF%.*}".+([0-9]).*  "${FILESTREAM_DEF%.*}".+([0-9]).*  \
 		"${FILEFIFO_DEF%.*}".+([0-9]).*  "${FILETXT_DEF%.*}".+([0-9]).* \
-		"${FILEINW_DEF%.*}".+([0-9]).*  "${CACHEDIR%/}"/*.[Tt][Ss][Vv]-e
+		"${FILEINW_DEF%.*}".+([0-9]).*  "${CACHEDIR%/}"/*.[Tt][Ss][Vv]-e \
+		"${HISTFILE:-${CACHEDIR%%/}/history_bash}"*-e
 	do
 		[[ -f "$cache" ]] || continue 1;
 		file=${cache##*/} ts= pid= ;
 
 		case "${cache##*/}" in  #exceptions 
 		  "${FILELITELLM##*/}".tmp)  pid=4194306;;  #legacy, skip pid test, max 4194304
-		  *.[Tt][Mm][Pp].*)  pid=${cache##*.[Tt][Mm][Pp].};;  #NAME.EXT.tmp.PID.XXXXXX
+		  *.[Tt][Mm][Pp].*)  pid=${cache##*.[Tt][Mm][Pp].} pid=${pid%%[.-]*};;  #NAME.EXT.tmp.PID[.-]...
 		  #"${FILETXT_DEF%.*}".+([0-9])?(.+([0-9])).[Mm][Dd]) :;;  #md bypass exception clause  #XX#
 		  *.[Tt][Ss][Vv]|*.[Pp][Rr]|*.[Tt][Xx][Tt])  continue 1;;  #user files, e.g. chatgpt.2025.tsv  #X#
 		  *)  pid=${cache##*/} pid=${pid#*.};;  #NAME.PID[.N|.block].EXT
@@ -7507,7 +7536,7 @@ function ckpointf
 				  printf '%s' "$HIST" );
 				instruction="${INSTRUCTION:-${GINSTRUCTION_PERM:-${GINSTRUCTION:-${ANTHROPICAI:+${INSTRUCTION_OLD}}}}}"
 
-				printf '\n%s\n\n[%s%s]\n\n[%s response]\n' \
+				printf '\n%s\n\n%s[%s]\n\n%s [response]\n' \
 				"$(unescapef "${HIST:-${instruction}}")" \
 				"$(unescapef "${RESTART-$Q_TYPE}")" "${REPLY_CMD:-$REPLY}" \
 				"$(unescapef "${START-$A_TYPE}")" |
@@ -7983,7 +8012,7 @@ date  no-date  format  voice  awesome-zh  awesome  source  no-truncation  tmp
 			REASON_EFFORT=${OPTARG:?--effort/--think requires mode/tokens};;
 		e) 	((++OPTE));;
 		E) 	((++OPTEXIT));;
-		f$OPTF) unset EPN MOD MOD_CHAT MOD_AUDIO MOD_SPEECH MOD_SPEECH_GROQ SPEECH_GROQ MOD_RESPONSES RESPONSES_API MODMAX INSTRUCTION OPTZ_VOICE OPTZ_VOICE_GROQ OPTZ_SPEED OPTZ_FMT OPTC OPTLOG USRLOG OPTRESUME OPTCMPL OPTTIKTOKEN OPTTIK OPTTIK_ENC OPTYY OPTFF OPTK OPTKK OPT_KEEPALIVE OPTHH OPTINFO OPTL OPTMARG OPTMM OPTNN OPTMAX OPTA OPTAA OPTN OPTP OPTT OPTTW OPTV OPTVV OPTW OPTWW OPTZ OPTZZ OPTSTOP OPTCLIP CATPR OPTCTRD OPTMD Q_TYPE A_TYPE RESTART START STOPS OPTSUFFIX SUFFIX CHATGPTRC REC_CMD PLAY_CMD CLIP_CMD STREAM MEDIA MEDIA_CMD MD_CMD OPTE OPTEXIT BASE_URL OLLAMA MISTRALAI LOCALAI GROQAI ANTHROPICAI OPENROUTER XAI GOOGLEAI GPTCHATKEY READLINEOPT MULTIMODAL OPTFOLD HISTSIZE WAPPEND NO_DIALOG NO_OPTMD_AUTO WHISPER_GROQ WHISPER_MISTRAL INST_TIME REASON_EFFORT VERBOSITY TRUNCATION_DISABLE CACHEDIR OPTTMP OPTZ_MAX OPTSEED MISTRALAI_REASONING_CONTROL_DISABLE XAI_GUIDELINES_OPT ANTHROPICAI_CACHE_CONTROL_DISABLE ANTHROPICAI_CACHE_CONTROL_TTL XAI_GUIDELINES_DISABLE LITELLM_MODEL_SPECS_DISABLE MODEL_SPECS_DISABLE DEEPSEEK MOD_DEEPSEEK MOD_AUDIO_MISTRAL INSTRUCTION_CHAT OPT_MINP OPT_REPEAT EXPIRY LEGACY_CACHE_NAMES;
+		f$OPTF) unset EPN MOD MOD_CHAT MOD_AUDIO MOD_SPEECH MOD_SPEECH_GROQ SPEECH_GROQ MOD_RESPONSES RESPONSES_API MODMAX INSTRUCTION OPTZ_VOICE OPTZ_VOICE_GROQ OPTZ_SPEED OPTZ_FMT OPTC OPTLOG USRLOG OPTRESUME OPTCMPL OPTTIKTOKEN OPTTIK OPTTIK_ENC OPTYY OPTFF OPTK OPTKK OPT_KEEPALIVE OPTHH OPTINFO OPTL OPTMARG OPTMM OPTNN OPTMAX OPTA OPTAA OPTN OPTP OPTT OPTTW OPTV OPTVV OPTW OPTWW OPTZ OPTZZ OPTSTOP OPTCLIP CATPR OPTCTRD OPTMD Q_TYPE A_TYPE RESTART START STOPS OPTSUFFIX SUFFIX CHATGPTRC REC_CMD PLAY_CMD CLIP_CMD STREAM MEDIA MEDIA_CMD MD_CMD OPTE OPTEXIT BASE_URL OLLAMA MISTRALAI LOCALAI GROQAI ANTHROPICAI OPENROUTER XAI GOOGLEAI GPTCHATKEY READLINEOPT MULTIMODAL OPTFOLD HISTSIZE HISTFILESIZE WAPPEND NO_DIALOG NO_OPTMD_AUTO WHISPER_GROQ WHISPER_MISTRAL INST_TIME REASON_EFFORT VERBOSITY TRUNCATION_DISABLE CACHEDIR OPTTMP OPTZ_MAX OPTSEED MISTRALAI_REASONING_CONTROL_DISABLE XAI_GUIDELINES_OPT ANTHROPICAI_CACHE_CONTROL_DISABLE ANTHROPICAI_CACHE_CONTROL_TTL XAI_GUIDELINES_DISABLE LITELLM_MODEL_SPECS_DISABLE MODEL_SPECS_DISABLE DEEPSEEK MOD_DEEPSEEK MOD_AUDIO_MISTRAL INSTRUCTION_CHAT OPT_MINP OPT_REPEAT EXPIRY LEGACY_CACHE_NAMES;
 			unset MOD_LOCALAI MOD_OLLAMA MOD_MISTRAL MOD_GOOGLE MOD_GROQ MOD_AUDIO_GROQ MOD_ANTHROPIC MOD_OPENROUTER MOD_XAI;
 			unset OPENAI_MODEL LOCALAI_MODEL OLLAMA_MODEL GEMINI_MODEL MISTRAL_MODEL GROQ_MODEL ANTHROPIC_MODEL OPENROUTER_MODEL XAI_MODEL DEEPSEEK_MODEL;
 			unset RED BRED YELLOW BYELLOW PURPLE BPURPLE ON_PURPLE CYAN BCYAN WHITE BWHITE INV ALERT BOLD NC;
@@ -8064,7 +8093,7 @@ date  no-date  format  voice  awesome-zh  awesome  source  no-truncation  tmp
 		no-time|no-date) 	INST_TIME=-1;;
 		source) ((OPTV)) || echo '[source]' >&2;
 			OPTF=1 OPTIND=1 OPTARG= OPTV=;
-			#HISTFILE="/dev/null";
+			unset HISTFILE;
 			return || exit;;
 		t) 	OPTT="$OPTARG" OPTTARG="$OPTARG";;
 		T) 	((++OPTTIKTOKEN));;
@@ -8137,7 +8166,7 @@ then 	OPTCMPL=;  #single-turn text completions -d option
 	#bug: input whitespace trimming is not blocked with single -d!
 	#note: text completions is deprecated by OpenAI
 	#workaround: emulate options -ddEE
-	OPTCMPL=1 OPTEXIT=2 HISTFILE="/dev/null";
+	OPTCMPL=1 OPTEXIT=2 HISTFILE= ;
 elif ((!(OPTCMPL+OPTC+RESPONSES_API+OPTZZ+OPTL+OPTTIKTOKEN+OPTFF+OPTSUFFIX) ))
 then 	OPTT=${OPTT-0.8} STURN=1;  #single-turn chat completions demo
 fi
@@ -8552,7 +8581,7 @@ then 	OPTRESUME=1 BREAK_SET=
 		((OPTC || EPN==6 || EPN==12)) && OPTC=2;
 		((OPTC+RESPONSES_API+OPTRESUME+OPTCMPL+OPTSUFFIX)) || OPTC=1;
 		MODMAX=$((MODMAX+4194304)) || MODMAX=4194304;
-		Q_TYPE="\\n\\n${Q_TYPE}" A_TYPE="\\n\\n${A_TYPE}" OLLAMA= set_histf '';
+		Q_TYPE="\\n${Q_TYPE}" A_TYPE="\\n${A_TYPE}" OLLAMA= set_histf '';
 
 		HIST=$(unescapef "${HIST:-"-*>[SESSION BREAK]<*-"}")
 		if ((OPTMD))
@@ -8811,12 +8840,12 @@ else
 		if ((INST_TIME>0))  #prompt timestamp
 		then  #always
 			INSTRUCTION="${INSTRUCTION-$INSTRUCTION_CHAT}";  #IPC#
-			INSTRUCTION="$(date2f).${INSTRUCTION:+${NL}}${INSTRUCTION}";
+			INSTRUCTION="$(date_rfcf).${INSTRUCTION:+${NL}}${INSTRUCTION}";
 		elif ((INST_TIME==0))
 		then  #chat instructions only
 			INSTRUCTION="${INSTRUCTION-$INSTRUCTION_CHAT}";
 			((${#INSTRUCTION})) &&
-			  INSTRUCTION="$(date2f).${INSTRUCTION:+${NL}}${INSTRUCTION}";
+			  INSTRUCTION="$(date_rfcf).${INSTRUCTION:+${NL}}${INSTRUCTION}";
 		else  #disable
 			((${#INSTRUCTION}+${#INSTRUCTION_CHAT})) &&
 			  INSTRUCTION="${INSTRUCTION-${INSTRUCTION_CHAT}}";
@@ -8837,7 +8866,7 @@ else
 	then
 		if ((INST_TIME>0))  #prompt timestamp
 		then  #always
-			INSTRUCTION="$(date2f).";
+			INSTRUCTION="$(date_rfcf).";
 			INSTRUCTION_OLD="$INSTRUCTION";
 		else  #disable
 			unset INSTRUCTION;
@@ -8849,26 +8878,36 @@ else
 	fi
 
 	if ((MTURN))  #chat mode (multi-turn, interactive)
-	then 	[[ -t 1 ]] && _printbf 'history_bash'; var=$SECONDS;
+	then 	[[ -n $BASH_VERSION ]] && {
+
+		[[ -t 2 && -t 1 ]] && _printbf 'history_bash'; var=$SECONDS;
 		history -c;   #clear history list
 
 		if [[ -s "$HISTFILE" ]] && history -r && ((HISTSIZE>0))  #read hist file
 		then
-			if ((RANDOM%16==0)) || {
-			  n=$(grep -c -e '^#[0-9][0-9]*$' "$HISTFILE") && ((n>HISTSIZE*3));
-			}
+			if ((RANDOM%12==0))
 			then 	histfile="$HISTFILE".tmp.$$;
-				CACHE_FILES_RM+=( "$histfile" );
+				CACHE_FILES_RM+=( "$histfile" "$histfile"-e );
 
-				cp -- "$HISTFILE" "$histfile" &&
-				history -w "$histfile" &&  #prune & rewrite
-				mv -f -- "$histfile" "$HISTFILE";
+				#prune & rewrite
+				if cp -- "$HISTFILE" "$histfile" &&
+					if ! check_bash_histf "$histfile"
+					then 	fix_bash_histf "$histfile" &&
+						history -c && history -r "$histfile";
+					fi &&
+					history -w "$histfile"
+				then 	mv -f -- "$histfile" "$HISTFILE";
+				else 	_warmsgf 'Warning:' 'Bash history not pruned';
+				fi
 
+				[[ ! -f "$histfile"-e ]] || rm -- "$histfile"-e;
 				[[ ! -f "$histfile" ]] || rm -- "$histfile";
-			fi; histfile= n= ;
+			fi; unset histfile n;
 		fi;
-		[[ -t 1 ]] && _printbf '            ';
-		((SECONDS-var>2)) && _warmsgf 'Warning:' "Bash history size -- $(duf "$HISTFILE")";
+
+		[[ -t 2 && -t 1 ]] && _printbf '            ';
+		((SECONDS-var>2)) && _warmsgf 'Bash history size:' "$(duf "$HISTFILE")"; var= ;
+		}
 
 		if ((OPTRESUME)) && [[ -s $FILECHAT ]]
 		then
@@ -9309,7 +9348,7 @@ else
 			((${#REPLY})) || REPLY="${*}"  #set buffer for EDIT
 			((MTURN+OPTRESUME)) && {
 			  ((SKIP_SH_HIST)) || shell_histf "${REPLY_CMD:-$*}"; SKIP_SH_HIST=;
-			  history -a;
+			  [[ -n $HISTFILE ]] && [[ -n $BASH_VERSION ]] && history -a;
 			}
 
 			#system instruction prompt
@@ -9801,7 +9840,8 @@ $XAI_GUIDELINES_OPT
 }"
 		fi
 
-		(( (OPTC+RESPONSES_API) || (STURN && (EPN==6||EPN==12) ) )) && echo >&2;
+		(( (OPTC+RESPONSES_API) || (STURN && (EPN==6||EPN==12) ) )) &&
+			[[ -t 2 && -t 1 ]] && echo >&2;
 
 		#move cursor to the end of user input in previous line
 		if test_cmplsf && ((!JUMP))
@@ -10306,9 +10346,9 @@ $XAI_GUIDELINES_OPT
 fi
 
 
-#   &=== &   & &==== ===== &==== &==== =====    &==== &   &
-#   %  % %   % %   %   %   %   % %   %   %      %   " %   %
-#   %=   %===% %===%   %=  %=    %===%   %=     %==== %===%     ^    ^ . 
+#   &=== &   & &==== ===== &==== &==== =====    &==== &   & The Poor Man's 
+#   %  % %   % %   %   %   %   % %   %   %      %   " %   %  Shell Warper
+#   %    %===% %===%   %=  %=    %===%   %=     %==== %===%     ^    ^ . 
 #   %%   %%  % %%  %   %%  %% "% %%      %%        %% %%  %    /a\  /i\  
 #   %%=% %%  % %%  %   %%  %%==% %%      %%  %% %==%% %%  %  ,<___><___>.
 
