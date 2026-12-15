@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # chatgpt.sh -- Shell Wrapper for ChatGPT/STT/TTS and LLM Providers
-# v0.138.1  dec/2026  by mountaineerbr  GPL+3
+# v0.138.2  dec/2026  by mountaineerbr  GPL+3
 set -o pipefail; shopt -s extglob checkwinsize cmdhist lithist histappend;
 ((COLUMNS>8)) || COLUMNS=80; ((LINES>4)) || LINES=24; export COLUMNS LINES;
 
@@ -18,11 +18,11 @@ set -o pipefail; shopt -s extglob checkwinsize cmdhist lithist histappend;
 # Text cmpls model
 MOD="gpt-3.5-turbo-instruct"
 # Chat cmpls model
-MOD_CHAT="${MOD_CHAT:-gpt-6.2-astra}"
+MOD_CHAT="${MOD_CHAT:-gpt-6.3-astra}"
 MOD_CHAT_DEF=$MOD_CHAT
-MOD_AUDIO="${MOD_AUDIO:-whisper-1}"
+MOD_AUDIO="${MOD_AUDIO:-gpt-transcribe}"
 # Speech model (TTS)
-MOD_SPEECH="${MOD_SPEECH:-gpt-4o-mini-tts}"  #deprecated
+MOD_SPEECH="${MOD_SPEECH:-gpt-4o-mini-tts}"  #deprecated, wont support gpt-realtime-2.1-mini
 # TTS model instruction
 #INSTRUCTION_SPEECH=
 # LocalAI model
@@ -856,7 +856,7 @@ function set_model_epnf
 		EPN=12 OPTCMPL= RESPONSES_API=1;
 		((OPTC)) && OPTC=2;
 		((TKN_ADJ=3+1));
-		((OPTMAX>1024*5)) || OPTMAX_NILL=1;
+		[[ -n $OPTMM ]] || ((OPTMAX>1024*5)) || OPTMAX_NILL=1;
 		return 0;
 	fi
 
@@ -891,7 +891,7 @@ function set_model_epnf
 			elif ((OPTCMPL || OPTSUFFIX))
 			then 	set_modalf "$1";
 				OPTC= EPN=0;
-			elif ((OPTC>1 || GROQAI || MISTRALAI || GOOGLEAI || OPENROUTER ||XAI || DEEPSEEK))
+			elif ((OPTC>1 || GROQAI || MISTRALAI || GOOGLEAI || OPENROUTER ||XAI || DEEPSEEK || (ANTHROPICAI && STURN) ))
 			then 	set_modalf "$1";
 				OPTCMPL= EPN=6;
 			elif ((OPTC))
@@ -913,6 +913,12 @@ function model_capf
 	typeset -l model;
 	model=${1##*[/]} model=${model##@(ft:|[~])};
 	model=${model%%:@(free|batch|thinking|reasoning)};
+
+	if [[ $EPN != @(0|6|12) ]] ||  #only text models
+		(( (OPTW || OPTZ) && !MTURN && !CHAT_ENV ))
+	then 	: "${MODMAX:=$MODMAX_DEF}";
+		return 0;
+	fi
 
 	#force use litellm model specs, opt -N N[NN]
  	((MODEL_SPECS_DISABLE<0 || LITELLM_MODEL_SPECS_DISABLE<0)) && model="";
@@ -2450,7 +2456,16 @@ function set_conff
                         cmdf /clipboard;
                         ;;
                     OPTA)
-                        OPTA_AUTO=;
+                        OPTA_AUTO= OPTA_REASON=;
+                        ;;
+                    OPTAA)
+                        OPTAA_REASON=;
+                        ;;
+                    OPTT)
+                        OPTT_REASON=;
+                        ;;
+                    OPTMAX)
+                        OPTMAX_REASON= OPTMM=$OPTMAX;
                         ;;
                     OPTW)
                         ((++OPTW));
@@ -2590,13 +2605,16 @@ function set_maxtknf
 		*[0-9][!0-9][0-9]*)
 			OPTMAX="${1##${1%[!0-9]*}}" MODMAX="${1%%"$OPTMAX"}"
 			OPTMAX="${OPTMAX##*[!0-9]}" MODMAX="${MODMAX##*[!0-9]}"
-			unset OPTMAX_NILL ;;
+			unset OPTMAX_NILL OPTMAX_REASON ;;
 		*[0-9]*)
-			OPTMAX="${1//[!0-9]}"; unset OPTMAX_NILL ;;
+			OPTMAX="${1//[!0-9]}"; unset OPTMAX_NILL OPTMAX_REASON ;;
 		'') 	OPTMAX="${OPTMAX:-${OPTMAX_DEF:-4096}}" ;;
 	esac
-	if ((OPTMAX>MODMAX))
+	if ((MODMAX>0 && OPTMAX>MODMAX))
 	then 	buff="$MODMAX" MODMAX="$OPTMAX" OPTMAX="$buff"
+	fi
+	if ((CMD_ENV && !OPTMAX_NILL)) && [[ $1 = *[1-9]* ]]
+	then 	OPTMM=$OPTMAX;  #mark as explicit setting
 	fi
 }
 
@@ -2735,34 +2753,38 @@ function cmdf
 			;;
 		-[0-9]*|[0-9]*|-M*|[Mm]ax*|\
 		-N*|[Mm]odmax*|[/!][0-9]*|--[0-9]*)
-			case "$*" in -N*|[Mm]odmax*|[/!]*|--*)
-				#model capacity
-				set -- "${*##@([Mm]odmax|-N|[/!]|--)*([$IFS])}";
-				if [[ $* = NN* ]]
-				then 	[[ $* = NNN* ]] && typeset MODEL_SPECS_DISABLE=0 \
-					|| typeset MODEL_SPECS_DISABLE=-1;
-					typeset LITELLM_MODEL_SPECS_DISABLE=-1;
-					[[ -f $FILELITELLM ]] \
-					&& mv -fv -- "${FILELITELLM}" "${FILELITELLM%.*}.old.${FILELITELLM##*.}" >&2;
-					model_capf "$MOD";
-				elif [[ $* = N ]]
-				then 	typeset MODEL_SPECS_DISABLE=-1;
-					typeset LITELLM_MODEL_SPECS_DISABLE=0;
-					model_capf "$MOD";
-				elif [[ $* = n ]]
-				then 	typeset MODEL_SPECS_DISABLE=1;
-					typeset LITELLM_MODEL_SPECS_DISABLE=1;
-					model_capf "$MOD";
-				elif [[ $* = *[!0-9]* ]]
-				then 	set_maxtknf "$*";
-				else 	MODMAX="$*";
-				fi
+			if [[ $1 != @(-[MN]|[Mm]ax|[Mm]odmax)$SPC ]]
+			then
+			case "$*" in
+			    -N*|[Mm]odmax*|[/!]*|--*)  #model capacity
+				set -- "${*##@([Mm]odmax|-N|[/!]|--)$SPC}"; set -- "${*%%$SPC}";
+			        if [[ $* = NN* ]]
+			        then  [[ $* = NNN* ]] && typeset MODEL_SPECS_DISABLE=0 \
+			            || typeset MODEL_SPECS_DISABLE=-1;
+			            typeset LITELLM_MODEL_SPECS_DISABLE=-1;
+			            [[ -f $FILELITELLM ]] \
+			            && mv -fv -- "${FILELITELLM}" "${FILELITELLM%.*}.old.${FILELITELLM##*.}" >&2;
+			            model_capf "$MOD";
+			        elif [[ $* = N ]]
+			        then  typeset MODEL_SPECS_DISABLE=-1;
+			            typeset LITELLM_MODEL_SPECS_DISABLE=0;
+			            model_capf "$MOD";
+			        elif [[ $* = n ]]
+			        then  typeset MODEL_SPECS_DISABLE=1;
+			            typeset LITELLM_MODEL_SPECS_DISABLE=1;
+			            model_capf "$MOD";
+			        elif [[ $* = *[!0-9]* ]]
+			        then  set_maxtknf "$*";
+			        else  MODMAX="$*";
+			        fi
 				;;
-			*) 	#response max
-				set_maxtknf "${*##?([Mm]ax|-M)*([$IFS])}";
+			    *)  #response max
+				set -- "${*##?([Mm]ax|-M)$SPC}";
+				set_maxtknf "${*%%$SPC}";
 				;;
 			esac;
-			((OPTMAX<MODMAX)) || ((OPTMAX=(MODMAX/2)+1));
+			((MODMAX<=0 || OPTMAX<MODMAX)) || ((OPTMAX=(MODMAX/2)+1));
+			fi;
 			cmdmsgf 'Response / Capacity' "$( ((OPTMAX_NILL && !ANTHROPICAI)) && echo "inf" || echo "$OPTMAX") / $MODMAX tkns"
 			;;
 		multimodal|[/!-]multimodal|--multimodal|\
@@ -2779,23 +2801,27 @@ function cmdf
 			return;
 			;;
 		-a*|presence*|pre*)
-			[[ $1 = *-[0-0] ]] && OPTA= && set --;
-			set -- "${*##@(-a|presence|pre)*([$IFS])}";
-			set -- "${*//[!0-9.-]}"
-			OPTA="${*:-$OPTA}" OPTA_AUTO=
-			fix_dotf OPTA
+			var=${1##@(-a|presence-penalty|presence|pre)$SPC}; var=${var%%$SPC};
+			case "$var" in
+			    '')  :;;
+			    -0|unset|none)  OPTA= OPTA_AUTO= OPTA_REASON= ;;
+			    *)   var=${var//[!0-9.-]};
+			         [[ -z $var ]] || { OPTA=$var OPTA_AUTO= OPTA_REASON=; fix_dotf OPTA; };;
+			esac;
 			cmdmsgf 'Presence Penalty' "$OPTA"
 			;;
 		-A*|frequency*|freq*)
-			[[ $1 = *-[0-0] ]] && OPTAA= && set --;
-			set -- "${*##@(-A|frequency|freq)*([$IFS])}";
-			set -- "${*//[!0-9.-]}"
-			OPTAA="${*:-$OPTAA}"
-			fix_dotf OPTAA
+			var=${1##@(-A|frequency-penalty|frequency|freq)$SPC}; var=${var%%$SPC};
+			case "$var" in
+			    '')  :;;
+			    -0|unset|none)  OPTAA= OPTAA_REASON= ;;
+			    *)   var=${var//[!0-9.-]};
+			         [[ -z $var ]] || { OPTAA=$var OPTAA_REASON=; fix_dotf OPTAA; };;
+			esac;
 			cmdmsgf 'Frequency Penalty' "$OPTAA"
 			;;
 		repetition*|repeat*)
-			[[ $1 = *-[0-0] ]] && OPT_REPEAT= && set --;
+			[[ ${1//[$IFS]} = *@(-[0-0]|none|unset) ]] && OPT_REPEAT= && set --;
 			set -- "${*##@(repetition-penalty|repeat-penalty|repetition|repeat)*([$IFS])}";
 			set -- "${*//[!0-9.-]}"
 			OPT_REPEAT="${*:-$OPT_REPEAT}"
@@ -2904,15 +2930,20 @@ function cmdf
 			;;
 		effort*|budget*|think*)
 			set -- "${*##@(effort|budget|think)$SPC}"
-			if [[ ${*} != *[!$IFS]* ]]
-			then 	if ((${#REASON_EFFORT}))
-				then 	REASON_EFFORT=;
-				elif { ((ANTHROPICAI)) && ! is_claude_new_thinkingf "${MOD##*[/]}" ;} || ((GOOGLEAI))
-				then 	REASON_EFFORT=16000;
-				else 	REASON_EFFORT="high";
-				fi
-			else 	REASON_EFFORT="${*}";
-			fi;
+			var=${1%%$SPC};
+			case "$var" in
+			    '')  :;;
+			    set|toggle|true)
+			        if ((${#REASON_EFFORT}))
+				then  [[ $var != toggle ]] || REASON_EFFORT=;
+				elif { ((ANTHROPICAI)) && ! is_claude_new_thinkingf "${MOD##*/}"; } ||
+				{ 	((GOOGLEAI)) && [[ ${MOD##*/} = *gemini-[12]* ]] ;}
+			        then  REASON_EFFORT=16000;
+			        else  REASON_EFFORT="high";
+			        fi;;
+			    -0|auto|unset|false)  REASON_EFFORT= ;;
+			    *)  REASON_EFFORT=$var;;
+			esac;
 			cmdmsgf 'Reasoning Effort' "${REASON_EFFORT:-unset}";
 			;;
 		fold|wrap|no-fold|no-wrap)
@@ -2988,7 +3019,12 @@ function cmdf
 			return;
 			;;
 		-j*|seed*)
-			OPTSEED="${*##@(-j|seed)*([$IFS])}"
+			var=${1##@(-j|seed)$SPC}; var=${var%%$SPC};
+			case "$var" in
+			    '')  :;;
+			    -0|none|unset|false)  OPTSEED=;;
+			    *)  OPTSEED=$var;;
+			esac;
 			cmdmsgf 'Seed' "$OPTSEED"
 			;;
 		j|jump)
@@ -3013,13 +3049,13 @@ function cmdf
 			return 180
 			;;
 		-K*|top[Kk]*|top[_-][Kk]*)
-			[[ $1 = *-[0-0] ]] && OPTKK= && set --;
+			[[ ${1//[$IFS]} = *@(-[0-0]|none|unset) ]] && OPTKK= && set --;
 			set -- "${*//[!0-9.]}"
 			OPTKK="${*:-$OPTKK}"
 			cmdmsgf 'Top_K' "$OPTKK"
 			;;
 		min[Pp]*|min[_-][Pp]*)
-			[[ $1 = *-[0-0] ]] && OPT_MINP= && set --;
+			[[ ${1//[$IFS]} = *@(-[0-0]|none|unset) ]] && OPT_MINP= && set --;
 			set -- "${*##@(min[_-][Pp]|min[Pp])*([$IFS])}"
 			set -- "${*//[!0-9.-]}"
 			OPT_MINP="${*:-$OPT_MINP}"
@@ -3185,14 +3221,17 @@ function cmdf
 			};
 			;;
 		-n*|results*)
-			[[ $* = -n*[!0-9\ ]* ]] && { 	cmdf "-N${*##-n}"; return ;}  #compat with -Nill option
-			[[ $1 = *-[0-1] ]] && OPTN= && set --;
-			set -- "${*//[!0-9.]}" ;set -- "${*%%.*}"
-			OPTN="${*:-$OPTN}"
+			var=${1##@(-n|results)$SPC}; var=${var%%$SPC};
+			case "$var" in
+			    '')  :;;
+			    -0|-1|none|unset)  OPTN=;;
+			    *)  [[ $1 = -n* && $var = *[!0-9[:space:]]* ]] && { cmdf "-N${var}"; return; };
+			        var=${var//[!0-9.]}; var=${var%%.*}; OPTN=${var:-$OPTN};;
+			esac;
 			cmdmsgf 'Number of Results' "${OPTN:-unset}"
 			;;
 		-p*|top[Pp]*|top[_-][Pp]*)
-			[[ $1 = *-[0-0] ]] && OPTP= && set --;
+			[[ ${1//[$IFS]} = *@(-[0-0]|none|unset) ]] && OPTP= && set --;
 			set -- "${*//[!0-9.]}"
 			OPTP="${*:-$OPTP}"
 			fix_dotf OPTP
@@ -3217,14 +3256,20 @@ function cmdf
 			;;
 		-r*|restart*)
 			set -- "${*##@(-r|restart)?( )}"
-			[[ $1 = -[0-1] ]] && RESTART= && set --;
-			restart_compf "$*"
+			case "${*}" in
+			    '')  :;;
+			    -0|-1|none|unset)  unset RESTART RESTART_OLD;;
+			    *)  restart_compf "$*";;
+			esac;
 			cmdmsgf 'Restart Sequence' "\"${RESTART-unset}\""
 			;;
 		-R*|start*)
 			set -- "${*##@(-R|start)?( )}"
-			[[ $1 = -[0-1] ]] && START= && set --;
-			start_compf "$*"
+			case "${*}" in
+			    '')  :;;
+			    -0|-1|none|unset)  unset START START_OLD;;
+			    *)  start_compf "$*";;
+			esac;
 			cmdmsgf 'Start Sequence' "\"${START-unset}\""
 			;;
 		-s*|stop*)
@@ -3303,10 +3348,13 @@ function cmdf
 			return;
 			;;
 		-t*|temperature*|temp*)  #randomness
-			[[ $1 = *-[0-0] ]] && OPTT= && set --;
-			set -- "${*//[!0-9.]}"
-			OPTT="${*:-$OPTT}"
-			fix_dotf OPTT
+			var=${1##@(-t|temperature|temp)$SPC}; var=${var%%$SPC};
+			case "$var" in
+			    '')  :;;
+			    -0|none|unset)  OPTT= OPTT_REASON= ;;
+			    *)   var=${var//[!0-9.-]};
+			         [[ -z $var ]] || { OPTT=$var OPTT_REASON=; fix_dotf OPTT; };;
+			esac;
 			cmdmsgf 'Temperature' "${OPTT:-unset}"
 			#https://cavendishlabs.org/blog/negative-temperature/
 			;;
@@ -3941,12 +3989,13 @@ function cmdf
 			((OPTW)) || { 	cmdf -w; return; }
 			;;
 		verbosity*|verb*|no-verbosity*)
-			set -- "${*##@(no-verbosity|verbosity|verb)*([$IFS])}"
-			case "$*" in
-				'') ((${VERBOSITY:+1}0)) && VERBOSITY= || VERBOSITY=medium;;
-				false|0) VERBOSITY=;;
-				true|1) VERBOSITY=medium;;
-				*) VERBOSITY=${*:-medium};;
+			var=${1##@(verbosity|verb)$SPC}; var=${var%%$SPC};
+			case "$var" in
+			    '')  :;;
+			    toggle)  [[ -n $VERBOSITY ]] && VERBOSITY= || VERBOSITY=medium;;
+			    0|-0|none|unset|false|auto|no-verb*)  VERBOSITY=;;
+			    1|set|true)  : "${VERBOSITY:=medium}";;
+			    *)  VERBOSITY=$var;;
 			esac;
 			cmdmsgf 'Model Verbosity' "$VERBOSITY";
 			;;
@@ -5325,6 +5374,7 @@ function undo_reasoning_autosetf
 		OPTA=${OPTA_REASON:-$OPTA};
 		OPTAA=${OPTAA_REASON:-$OPTAA};
 		OPTMAX=${OPTMAX_REASON:-$OPTMAX};
+		unset OPTT_REASON OPTA_REASON OPTAA_REASON OPTMAX_REASON;
 	}
 }
 
@@ -5401,7 +5451,8 @@ function set_optsf
 				save_reasoning_autosetf;
 				MOD_REASON= MOD_THINK=1;
 				#api enforces at least 1024 thinking tokens, or nought
-				((REASON_EFFORT)) && ((REASON_EFFORT<2048)) && REASON_EFFORT=2048;
+				[[ $REASON_EFFORT = *[a-zA-Z]* ]] || {
+				((REASON_EFFORT)) && ((REASON_EFFORT<2048)) && REASON_EFFORT=2048 ;}
 			fi
 			}
 		;;
@@ -5911,7 +5962,8 @@ function whisperf
 	fi;
 	check_optrangef "${OPTTW:-$OPTT}" 0 1.0 Temperature
 
-	RESPONSES_API= set_model_epnf "$MOD_AUDIO"
+	#RESPONSES_API= set_model_epnf "$MOD_AUDIO"
+	((OPTWW)) && EPN=8;  #fixes --mistral -w (voxtral-mini* epn selection bug)
 
 	((${#})) || [[ -z ${WARGS[*]} ]] || set -- "${WARGS[@]}" "$@";
 	for var
@@ -5972,17 +6024,15 @@ function whisperf
 	#Chat with Audio: requires audio file web url!
 	#Transcription: may set `--form file_url="https://docs.mistral.ai/audio/obama.mp3"`
 
-	case "$MOD_AUDIO" in gpt-4o-transcribe-diarize) :;;
+	case "$MOD_AUDIO" in
 		*)
 	#set a prompt (224 tokens, GPT2 encoding)
 	max=${WCONTEXT_MAX:-490}  #2-3 chars/tkn code and foreign languages, 4 chars/tkn english
-	if var=$*; [[ ${var:0:320} = *[!$IFS]* ]]
+	var=$*; set --;
+	if [[ ${var:0:320} = *[!$IFS]* ]]
 	then
 		((${#var}>max)) && var=${var: ${#var}-max};
-		if ((${#var} > 1024))
-		then 	set -- -F prompt="$(tr ';' ',' <<<"$var")";
-		else 	set -- -F prompt="${var//;/,}";
-		fi;
+		set -- --form-string "prompt=$var";
 		((CHAT_ENV+MTURN)) || sysmsgf 'Text Prompt:' "${var:0: COLUMNS-17}$([[ -n ${var: COLUMNS-17} ]] && echo ...)";
 	fi
 	;;
@@ -6048,7 +6098,7 @@ function whisperf
 		((!CHAT_ENV || OPTVV)) && [[ -s $FILE ]] && jq . "$FILE" >&2 2>/dev/null;
 		echo >&2; _warmsgf 'err:' 'transcription response';
 		printf 'Retry request? Y/n ' >&2;
-		var=$(if ((!BAD_RES)) && [[ -s $FILEINW ]]; then  _printbf 'wait'; sleep 0.6; _printbf '    '; else    read_charf; fi)
+		var=$(if ((!BAD_RES)) && [[ -s $FILEINW ]]; then  _printbf 'wait'; sleep 0.6; _printbf '    '; else    read_charf; fi) || return 1;
 		case "$var" in
 			[Q]) 	return 202;;
 			[AaNnq]) false;;  #no
@@ -6138,7 +6188,10 @@ function _ttsf
 	esac;
 	((OPTZ_MAX)) && max=$OPTZ_MAX;
 
-	((${#} >1)) && set -- "$*";
+	if (( (OPTW && !MTURN) || !CHAT_ENV ))
+	then 	set -- "$(escapef "$*")";  #stand-alone -w
+	else 	set -- "$*";
+	fi
 
 	if ((!CHAT_ENV))
 	then 	sysmsgf 'Speech Model:' "$MOD_SPEECH";
@@ -8121,7 +8174,7 @@ date  no-date  format  voice  awesome-zh  awesome  source  no-truncation  tmp
 	esac; OPTARG= ;
 done
 shift $((OPTIND -1))
-unset LANGW MTURN CHAT_ENV CMD_ENV SKIP PSKIP XSKIP EDIT INDEX BAD_RES REPLY REPLY_CMD REPLY_CMD_DUMP REPLY_TRANS REGEX SGLOB EXT PIDS NO_CLR WARGS ZARGS WCONTEXT MEDIA MEDIA_CMD MEDIA_IND MEDIA_CMD_IND SMALLEST DUMP PREPEND BREAK_SET SKIP_SH_HIST OK_DIALOG DIALOG_CLR OPT_SLES RET MOD_REASON MOD_THINK OPTT_REASON OPTA_REASON OPTAA_REASON OPTMAX_REASON STURN LINK_CACHE LINK_CACHE_BAD HARGS GINSTRUCTION_PERM INSTRUCTION_RESET MD_AUTO TRAP_WEDIT TRAP_EDIT EPN_OLD ANS_OLD NC RESPONSES_AUTO OPTC_OLD OPTCMPL_OLD OPTA_AUTO NO_SH_ECHO CKSUM CKSUM_OLD regex init buff var arr tkn n s
+unset LANGW MTURN CHAT_ENV CMD_ENV SKIP PSKIP XSKIP EDIT INDEX BAD_RES REPLY REPLY_CMD REPLY_CMD_DUMP REPLY_TRANS REGEX SGLOB EXT PIDS NO_CLR WARGS ZARGS WCONTEXT MEDIA MEDIA_CMD MEDIA_IND MEDIA_CMD_IND SMALLEST DUMP PREPEND BREAK_SET SKIP_SH_HIST OK_DIALOG DIALOG_CLR OPT_SLES RET MOD_REASON MOD_THINK OPTT_REASON OPTA_REASON OPTAA_REASON OPTMAX_REASON STURN LINK_CACHE LINK_CACHE_BAD HARGS GINSTRUCTION_PERM INSTRUCTION_RESET MD_AUTO TRAP_WEDIT TRAP_EDIT EPN_OLD ANS_OLD NC RESPONSES_AUTO OPTC_OLD OPTCMPL_OLD OPTA_AUTO NO_SH_ECHO CKSUM CKSUM_OLD OPTW_FMT regex init buff var arr tkn n s
 typeset -a PIDS MEDIA MEDIA_CMD MEDIA_IND MEDIA_CMD_IND WARGS ZARGS CACHE_FILES_RM arr
 CACHE_FILES_RM=( );
 
@@ -8190,7 +8243,7 @@ fi
 if [[ -n $OPTMARG ]]
 then 	#default models for functions
 	((OPTW && !(OPTC+MTURN+OPTCMPL+OPTSUFFIX) )) && MOD_AUDIO=$OPTMARG
-	((OPTZ && !(OPTC+MTURN+OPTCMPL+OPTSUFFIX) )) && MOD_SPEECH=$OPTMARG
+	((OPTZ && !OPTW && !(OPTC+MTURN+OPTCMPL+OPTSUFFIX) )) && MOD_SPEECH=$OPTMARG
 	case "$MOD" in moderation|oderation) 	MOD="omni-moderation-latest";; esac;
 	case "$MOD" in *moderation*)
 		OPTEMBED=1;
@@ -8380,7 +8433,7 @@ set_maxtknf "${OPTMM:-$OPTMAX}"
 ((EPN && (OPTC+RESPONSES_API) )) && OPTMAX_NILL=1
 
 #recalculate max_tokens when model cap too small
-((OPTMAX<MODMAX)) || ((OPTMAX=(MODMAX/2)+1))
+((MODMAX<=0 || OPTMAX<MODMAX)) || ((OPTMAX=(MODMAX/2)+1));
 
 #anthropic cache ttl options
 if { ((ANTHROPICAI)) || is_anthropic_openrouterf ;} &&
@@ -8439,7 +8492,7 @@ then
 	[[ -t 0 ]] || ((OPTZZ+OPTL+OPTFF+OPTHH)) || set -- "$@" "$(cat)";
 fi; REPLY= RET=;
 
-(( (OPTEMBED) || (OPTZ && !MTURN) )) &&
+((OPTEMBED)) &&
 for arg  #!# escape input
 do 	((init++)) || set --
 	set -- "$@" "$(escapef "$arg")"
@@ -8457,13 +8510,17 @@ done; unset arg init;
 
 #handle options of combined modes: chat + whisper + tts
 if ((OPTW+OPTZ)) && ((${#}))
-then 	typeset -a argn; argn=();
-	n=1 custom=; for arg
+then 	typeset -a argn; argn=(); n=1 custom=;
+	((MTURN)) && [[ ! -e $1 ]] &&
+	case "$1" in
+		[/!.,][[:alnum:]]*|[.,][.,][[:alnum:]]*)
+			((${#1}>320)) || { custom="$1"; shift; };;
+	esac;  #cmd or custom prompt name
+
+	for arg
 	do 	case "${arg:0:4}" in --) argn=(${argn[@]} $n);; esac; ((++n));
 	done; #map double hyphens `--'
-	case "$1" in [/!.,][[:alnum:]]*|[.,][.,][[:alnum:]]*)
-		((${#1}>320)) || { custom="$1"; shift; };;
-	esac;  #cmd or custom prompt name
+
 	if ((${#argn[@]}>=2)) && ((OPTW)) && ((OPTZ))  #improbable case
 	then 	((ii=argn[1]-argn[0])); ((ii<1)) && ii=1;
 		WARGS=("${@: argn[0]+1: ii-1}");
@@ -8639,7 +8696,7 @@ then
 	then 	echo >&2; _sysmsgf 'Text-To-Speech';
 		CHAT_ENV=1; set -- ;
 		[[ -z ${ZARGS[*]} ]] || set -- "${ZARGS[@]}" "$@";
-		ttsf "$@" "$(escapef "$WHISPER_OUT")";
+		ttsf "$@" "$WHISPER_OUT";
 	fi
 elif ((OPTZ)) && ((!MTURN))  #speech synthesis
 then 	[[ -z ${ZARGS[*]} ]] || set -- "${ZARGS[@]}" "$@";
