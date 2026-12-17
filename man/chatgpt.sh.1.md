@@ -1,4 +1,4 @@
-% CHATGPT.SH(1) v0.138 | General Commands Manual
+% CHATGPT.SH(1) v0.138.2 | General Commands Manual
 % mountaineerbr
 % December 2026
 
@@ -1817,15 +1817,10 @@ Image generations, variations, and editing endpoints was dropped in December-202
 
 # BUGS
 
-A history file should be used by a single chat session at a time.
-Concurrent sessions on the same TSV file read from and append to it
-in turn, interleaving entries and disrupting each other's context.
-When the line count of the active history file changes, the programme
-warns and offers to fork the session. Edits that preserve the
-line count don't trigger the check.
-
-When the history file is modified outside the current session, the
-programme warns and offers to fork the session.
+Use separate TSV history files for concurrent chat sessions.
+Otherwise, each session may read entries appended by another,
+disrupting its own context. If the active file's line count
+changes, the programme warns you and offers to fork the session.
 
 Prompt caching may render (havoc) seemingly higher token counts
 recorded in the local session history database due to cached tokens,
